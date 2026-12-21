@@ -14,7 +14,7 @@ const IDX = {
 };
 const BONES = [['ear', 'sh'], ['sh', 'el'], ['el', 'wr'], ['sh', 'hip'], ['hip', 'knee'], ['knee', 'ank'], ['ank', 'heel'], ['heel', 'toe'], ['ank', 'toe']];
 const PLATE_CM = 45; // Standard-Durchmesser Hantelscheibe (Bumper/Olympia)
-const COLORS = { knee: '#ff9f1c', hip: '#4ea8de', trunk: '#52b788', bar: '#ffe66d' };
+const COLORS = { knee: '#ff9f1c', hip: '#4ea8de', trunk: '#52b788', bar: '#ffe66d', center: '#ff5dc8' };
 
 const $ = (id) => document.getElementById(id);
 const video = $('video'), view = $('view'), vctx = view.getContext('2d');
@@ -27,7 +27,7 @@ let rate = 30;                 // Analyse-Bilder pro Sekunde
 let frames = [];               // [{t, lm:[[x,y,v]...]|null, bar:{x,y}|null}]
 let metrics = [];              // pro Frame berechnete Winkel
 let side = 'left';
-let barSeed = null;            // {t, x, y} normiert
+let barSeed = null;            // {t, x, y, r, tip:{x,y}} normiert
 let analyzing = false;
 let fileName = 'video';
 
@@ -86,12 +86,17 @@ view.addEventListener('click', (e) => {
   if (!vw || analyzing) return;
   const r = view.getBoundingClientRect();
   const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
-  if (barSeed && barSeed.r == null && Math.abs(barSeed.t - video.currentTime) < 0.05) {
+  const sameFrame = barSeed && Math.abs(barSeed.t - video.currentTime) < 0.05;
+  if (sameFrame && barSeed.r == null) {
     // zweiter Tipp: Rand der Scheibe -> Radius für die cm-Umrechnung
     barSeed.r = Math.hypot((x - barSeed.x) * vw, (y - barSeed.y) * vh);
-    setHint(`Scheibe markiert (Ø ${PLATE_CM} cm angenommen). Jetzt „Analysieren“. Erneut tippen setzt die Markierung neu.`);
+    setHint(`Scheibe markiert (Ø ${PLATE_CM} cm angenommen). Optional: Tippe auf das Ende der Hantelstange (Hülse), damit der Stangen-Schwerpunkt geschätzt wird. Sonst „Analysieren“.`);
+  } else if (sameFrame && !barSeed.tip) {
+    // dritter Tipp: Ende der Hantelstange
+    barSeed.tip = { x, y };
+    setHint('Stangenende markiert. Jetzt „Analysieren“. Erneut tippen setzt alle Markierungen neu.');
   } else {
-    barSeed = { t: video.currentTime, x, y, r: null };
+    barSeed = { t: video.currentTime, x, y, r: null, tip: null };
     setHint('Mitte markiert. Optional: Tippe auf den äußeren Rand der Scheibe, damit der Abstand in cm angezeigt wird. Sonst „Analysieren“.');
   }
   render();
@@ -132,7 +137,8 @@ async function analyze() {
   const n = Math.max(1, Math.floor(video.duration * rate));
   frames = new Array(n); metrics = [];
   const seedIdx = barSeed ? Math.min(n - 1, Math.round(barSeed.t * rate)) : -1;
-  const tracker = new PlateTracker(rate);
+  const tracker = new PlateTracker(rate), tipTracker = new PlateTracker(rate);
+  let tipOff = null;
   const t0 = performance.now();
 
   for (let i = 0; i < n; i++) {
@@ -142,13 +148,24 @@ async function analyze() {
     const res = landmarker.detectForVideo(work, Math.round(t * 1000) + 1);
     const lm = res.landmarks && res.landmarks[0] ? res.landmarks[0].map((p) => [p.x, p.y, p.visibility ?? 1]) : null;
 
-    let bar = null;
+    let bar = null, tip = null;
     if (seedIdx >= 0 && i >= seedIdx) {
       tctx.drawImage(work, 0, 0, track.width, track.height);
       const img = tctx.getImageData(0, 0, track.width, track.height);
       bar = i === seedIdx ? tracker.init(img, barSeed.x, barSeed.y, barSeed.r ? barSeed.r / vw : null) : tracker.update(img);
+      if (barSeed.tip) {
+        if (i === seedIdx) {
+          tip = tipTracker.init(img, barSeed.tip.x, barSeed.tip.y, null, 8);
+          tipTracker.R = 8; tipOff = { x: tipTracker.x - tracker.x, y: tipTracker.y - tracker.y };
+        } else {
+          // Stangenende bewegt sich (fast) starr mit der Scheibe: Suche nur um Scheibe + Start-Versatz,
+          // damit es nicht abdriften kann (z. B. ins Gegenlicht)
+          tipTracker.x = tracker.x + tipOff.x; tipTracker.y = tracker.y + tipOff.y;
+          tip = tipTracker.update(img);
+        }
+      }
     }
-    frames[i] = { t, lm, bar };
+    frames[i] = { t, lm, bar, tip };
 
     if (i % 4 === 0 || i === n - 1) {
       const el = (performance.now() - t0) / 1000;
@@ -211,12 +228,17 @@ function computeMetrics() {
   metrics = frames.map((f) => {
     if (!f.lm) return null;
     const sh = P(f.lm, 'sh'), hip = P(f.lm, 'hip'), knee = P(f.lm, 'knee'), ank = P(f.lm, 'ank'), heel = P(f.lm, 'heel'), toe = P(f.lm, 'toe');
+    const far = side === 'left' ? 'right' : 'left';
+    const Q = (k) => { const p = f.lm[IDX[far][k]]; return { x: p[0] * vw, y: p[1] * vh, v: p[2] }; };
+    const fheel = Q('heel'), ftoe = Q('toe');
+    // Mittelfuß: Mitte beider Füße, wenn der hintere Fuß sicher erkannt ist, sonst nur der vordere
+    const nearMid = (heel.x + toe.x) / 2, farOk = Math.min(fheel.v, ftoe.v) > 0.3;
     const m = {
       knee: angle(hip, knee, ank),
       hip: angle(sh, hip, knee),
       trunk: incline(hip, sh),
       shank: incline(ank, knee),
-      midfootX: (heel.x + toe.x) / 2,
+      midfootX: farOk ? (nearMid + (fheel.x + ftoe.x) / 2) / 2 : nearMid,
       footLen: Math.hypot(toe.x - heel.x, toe.y - heel.y),
       facing: Math.sign(toe.x - heel.x) || 1,
       // Tiefe: Hüftgelenk relativ zum Kniegelenk, in % der Oberschenkellänge (+ = Hüfte tiefer)
@@ -224,12 +246,38 @@ function computeMetrics() {
       barOffset: null,
     };
     if (f.bar) {
-      const dx = (f.bar.x * vw - m.midfootX) * m.facing; // + = vor dem Mittelfuß
+      m.barC = barCenter(f, f.lm);
+      const dx = (m.barC.x - m.midfootX) * m.facing; // + = vor dem Mittelfuß
       m.barOffset = barSeed && barSeed.r ? dx * PLATE_CM / (2 * barSeed.r) : dx / Math.hypot(knee.x - ank.x, knee.y - ank.y) * 100;
     }
     return m;
   });
+  // Schwerpunkt-Schätzung glätten (gleitender Mittelwert über 7 Bilder)
+  const raw = metrics.map((m) => (m && m.barC ? { ...m.barC } : null));
+  metrics.forEach((m, i) => {
+    if (!m || !raw[i]) return;
+    let sx = 0, sy = 0, c = 0;
+    for (let k = -3; k <= 3; k++) { const q = raw[i + k]; if (q) { sx += q.x; sy += q.y; c++; } }
+    m.barC = { x: sx / c, y: sy / c };
+    const dx = (m.barC.x - m.midfootX) * m.facing;
+    const knee = P(frames[i].lm, 'knee'), ank = P(frames[i].lm, 'ank');
+    m.barOffset = barSeed && barSeed.r ? dx * PLATE_CM / (2 * barSeed.r) : dx / Math.hypot(knee.x - ank.x, knee.y - ank.y) * 100;
+  });
 }
+
+// Stangen-Schwerpunkt: liegt auf der Stangenachse (Stangenende -> Scheibenmitte) in der Körpermitte.
+// Schätzung: Punkt der Achse, der der Mitte beider Schultern am nächsten liegt (die Stange liegt auf den Schultern).
+function barCenter(f, lm) {
+  const hub = { x: f.bar.x * vw, y: f.bar.y * vh };
+  if (!f.tip) return hub;
+  const tip = { x: f.tip.x * vw, y: f.tip.y * vh };
+  const shM = mid({ x: lm[11][0] * vw, y: lm[11][1] * vh }, { x: lm[12][0] * vw, y: lm[12][1] * vh });
+  const d = { x: hub.x - tip.x, y: hub.y - tip.y }, len2 = d.x * d.x + d.y * d.y;
+  if (len2 < 9) return hub; // Achse kaum sichtbar (Kamera exakt seitlich) -> Scheibenmitte = Schwerpunkt
+  const u = Math.max(1, Math.min(20, ((shM.x - tip.x) * d.x + (shM.y - tip.y) * d.y) / len2));
+  return { x: tip.x + u * d.x, y: tip.y + u * d.y };
+}
+const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
 
 let reps = [];
 function findReps() {
@@ -285,10 +333,10 @@ class PlateTracker {
     for (let i = 0; i < n; i++) p[i] /= norm;
     return p;
   }
-  init(img, nx, ny, rNorm) {
+  init(img, nx, ny, rNorm, fixedH) {
     const G = this.gray(img);
     // Vorlage ~ 60 % des Scheibenradius, falls bekannt, sonst feste Größe
-    this.H = rNorm ? Math.max(8, Math.min(24, Math.round(rNorm * G.w * 0.6))) : 12;
+    this.H = fixedH || (rNorm ? Math.max(8, Math.min(24, Math.round(rNorm * G.w * 0.6))) : 12);
     this.x = Math.round(nx * G.w); this.y = Math.round(ny * G.h);
     this.orig = this.patch(G, this.x, this.y);
     this.last = this.orig.slice();
@@ -329,6 +377,7 @@ function drawFrame(src, i, live) {
 
   if (barSeed && !frames.length) {
     dot(barSeed.x * W, barSeed.y * H, lw * 3, COLORS.bar);
+    if (barSeed.tip) dot(barSeed.tip.x * W, barSeed.tip.y * H, lw * 2.5, COLORS.bar);
     if (barSeed.r) { vctx.strokeStyle = COLORS.bar; vctx.lineWidth = lw; vctx.beginPath(); vctx.arc(barSeed.x * W, barSeed.y * H, barSeed.r * sx, 0, Math.PI * 2); vctx.stroke(); }
   }
   const f = frames[i];
@@ -345,6 +394,22 @@ function drawFrame(src, i, live) {
     vctx.stroke();
   }
   if (f.bar) dot(f.bar.x * W, f.bar.y * H, lw * 2.5, COLORS.bar);
+  if (f.tip) dot(f.tip.x * W, f.tip.y * H, lw * 2, COLORS.bar);
+  const mC = !live && metrics[i] && metrics[i].barC && f.tip ? metrics[i].barC : null;
+  if (mC) {
+    // Spur des geschätzten Schwerpunkts
+    vctx.strokeStyle = COLORS.center; vctx.lineWidth = lw; vctx.beginPath();
+    let st = false;
+    for (let k = Math.max(0, i - 3 * rate); k <= i; k++) {
+      const c = metrics[k] && frames[k].tip && metrics[k].barC; if (!c) continue;
+      st ? vctx.lineTo(c.x * sx, c.y * sy) : vctx.moveTo(c.x * sx, c.y * sy); st = true;
+    }
+    vctx.stroke();
+    // Stangenachse
+    vctx.save(); vctx.setLineDash([lw * 2, lw * 2]); vctx.strokeStyle = COLORS.bar; vctx.lineWidth = lw * 0.8;
+    vctx.beginPath(); vctx.moveTo(f.tip.x * W, f.tip.y * H); vctx.lineTo(mC.x * sx, mC.y * sy); vctx.stroke(); vctx.restore();
+    dot(mC.x * sx, mC.y * sy, lw * 3, COLORS.center);
+  }
 
   if (!f.lm) { updatePanel(null); return; }
   const lm = f.lm, s = live ? (lmVis(lm, 'left') >= lmVis(lm, 'right') ? 'left' : 'right') : side;
@@ -441,14 +506,17 @@ $('seek').addEventListener('change', () => { seeking = false; });
 // ---------- CSV ----------
 $('csv').addEventListener('click', () => {
   const keys = ['sh', 'hip', 'knee', 'ank', 'heel', 'toe'];
-  const head = ['frame', 'time_s', 'side', 'knee_deg', 'hip_deg', 'trunk_deg', 'shank_deg', 'depth_rel_thigh', 'bar_x_px', 'bar_y_px', `bar_offset_${barUnit() === 'cm' ? 'cm' : 'pct_shank'}`,
+  const head = ['frame', 'time_s', 'side', 'knee_deg', 'hip_deg', 'trunk_deg', 'shank_deg', 'depth_rel_thigh', 'bar_x_px', 'bar_y_px', 'tip_x_px', 'tip_y_px', 'bar_center_x_px', 'bar_center_y_px', `bar_offset_${barUnit() === 'cm' ? 'cm' : 'pct_shank'}`,
     ...keys.flatMap((k) => [`${k}_x_px`, `${k}_y_px`, `${k}_vis`])];
   const rows = [head.join(',')];
   frames.forEach((f, i) => {
     const m = metrics[i];
     const r = [i, f.t.toFixed(3), side];
     if (m) r.push(m.knee.toFixed(1), m.hip.toFixed(1), m.trunk.toFixed(1), m.shank.toFixed(1), m.depth.toFixed(3)); else r.push('', '', '', '', '');
-    if (f.bar) r.push((f.bar.x * vw).toFixed(1), (f.bar.y * vh).toFixed(1), m && m.barOffset != null ? m.barOffset.toFixed(2) : ''); else r.push('', '', '');
+    if (f.bar) r.push((f.bar.x * vw).toFixed(1), (f.bar.y * vh).toFixed(1),
+      f.tip ? (f.tip.x * vw).toFixed(1) : '', f.tip ? (f.tip.y * vh).toFixed(1) : '',
+      m && m.barC ? m.barC.x.toFixed(1) : '', m && m.barC ? m.barC.y.toFixed(1) : '',
+      m && m.barOffset != null ? m.barOffset.toFixed(2) : ''); else r.push('', '', '', '', '', '', '');
     keys.forEach((k) => { if (f.lm) { const p = P(f.lm, k); r.push(p.x.toFixed(1), p.y.toFixed(1), p.v.toFixed(2)); } else r.push('', '', ''); });
     rows.push(r.join(','));
   });
