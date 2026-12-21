@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>Squat Analyse – Prototyp</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>Squat Analyse <span class="tag">Prototyp</span></h1>
+    <div class="controls">
+      <label class="btn primary">
+        Video wählen
+        <input id="file" type="file" accept="video/*" hidden>
+      </label>
+      <label>Modell
+        <select id="model">
+          <option value="lite">Lite (schnell)</option>
+          <option value="full" selected>Full</option>
+          <option value="heavy">Heavy (genau, langsam)</option>
+        </select>
+      </label>
+      <label>Analyse-Rate
+        <select id="rate">
+          <option value="30" selected>30 Bilder/s</option>
+          <option value="15">15 Bilder/s</option>
+        </select>
+      </label>
+      <button id="analyze" class="btn" disabled>Analysieren</button>
+      <button id="csv" class="btn" disabled>CSV exportieren</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="stage">
+      <video id="video" playsinline muted preload="auto"></video>
+      <canvas id="view"></canvas>
+      <div id="hint" class="hint">Wähle ein Video (Seitenansicht). Alles wird lokal auf deinem Gerät berechnet.</div>
+      <div class="player">
+        <button id="play" class="btn" disabled>▶︎</button>
+        <input id="seek" type="range" min="0" max="1000" value="0" disabled>
+        <span id="time">0.00 s</span>
+        <label class="small">Seite
+          <select id="side">
+            <option value="auto" selected>auto</option>
+            <option value="left">links</option>
+            <option value="right">rechts</option>
+          </select>
+        </label>
+      </div>
+    </section>
+
+    <aside>
+      <div id="status" class="status">Bereit.</div>
+      <div class="progress"><div id="bar"></div></div>
+      <h2>Aktuelles Bild</h2>
+      <table id="now">
+        <tr><td>Kniewinkel</td><td id="vKnee">–</td></tr>
+        <tr><td>Hüftwinkel</td><td id="vHip">–</td></tr>
+        <tr><td>Rumpfneigung</td><td id="vTrunk">–</td></tr>
+        <tr><td>Schienbeinneigung</td><td id="vShank">–</td></tr>
+        <tr><td>Tiefe</td><td id="vDepth">–</td></tr>
+        <tr><td>Stange ↔ Mittelfuß</td><td id="vBar">–</td></tr>
+      </table>
+      <h2>Wiederholungen</h2>
+      <div id="reps" class="reps">Noch keine Analyse.</div>
+      <p class="legend">
+        Kniewinkel und Hüftwinkel: Innenwinkel, 180° = gestreckt.<br>
+        Rumpf- und Schienbeinneigung: gegen die Bildsenkrechte.<br>
+        Stange: vor der Analyse auf die Mitte der Hantelscheibe tippen, dann auf ihren Rand (für cm, Ø 45 cm angenommen). + = vor dem Mittelfuß. Ohne Randtipp in % der Unterschenkellänge (US).<br>
+        Kamera möglichst auf Hüfthöhe und senkrecht zur Seite stellen.
+      </p>
+    </aside>
+  </main>
+
+  <section class="chartbox">
+    <canvas id="chart"></canvas>
+  </section>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
