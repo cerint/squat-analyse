@@ -39,7 +39,9 @@
       <canvas id="view"></canvas>
       <div id="hint" class="hint">Wähle ein Video (Seitenansicht). Alles wird lokal auf deinem Gerät berechnet.</div>
       <div class="player">
+        <button id="prev" class="btn small-btn" disabled title="Ein Bild zurück">‹</button>
         <button id="play" class="btn" disabled>▶︎</button>
+        <button id="next" class="btn small-btn" disabled title="Ein Bild vor">›</button>
         <input id="seek" type="range" min="0" max="1000" value="0" disabled>
         <span id="time">0.00 s</span>
         <label class="small">Seite
@@ -49,6 +51,13 @@
             <option value="right">rechts</option>
           </select>
         </label>
+      </div>
+      <div class="tools">
+        <button id="edit" class="btn" disabled>✋ Punkte bearbeiten</button>
+        <button id="manual" class="btn" disabled title="Ohne KI: Punkte selbst setzen und verfolgen lassen">Manuell setzen</button>
+        <button id="retrack" class="btn" disabled title="Verfolgt alle Punkte ab dem aktuellen Bild neu">Ab hier verfolgen</button>
+        <button id="clearEdit" class="btn" disabled>Korrektur hier löschen</button>
+        <span id="editInfo" class="small"></span>
       </div>
     </section>
 
@@ -70,7 +79,8 @@
         Kniewinkel und Hüftwinkel: Innenwinkel, 180° = gestreckt.<br>
         Rumpf- und Schienbeinneigung: gegen die Bildsenkrechte.<br>
         Stange: vor der Analyse antippen: 1. Mitte der Hantelscheibe, 2. Rand der Scheibe (für cm, Ø 45 cm angenommen), 3. Ende der Stange (Hülse). Mit Stangenende wird der Stangen-Schwerpunkt (pink) auf der Körpermitte geschätzt. + = vor dem Mittelfuß. Ohne Randtipp in % der Unterschenkellänge (US).<br>
-        Kamera möglichst auf Hüfthöhe und senkrecht zur Seite stellen.
+        Kamera möglichst auf Hüfthöhe und senkrecht zur Seite stellen.<br>
+        Korrigieren: „Punkte bearbeiten“, dann Punkte an ihrem Namen ziehen. Ohne KI: „Manuell setzen“, Punkte platzieren, „Ab hier verfolgen“.
       </p>
     </aside>
   </main>
