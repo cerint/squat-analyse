@@ -6,7 +6,9 @@ läuft per WebAssembly/WebGL komplett im Browser auf dem Gerät. Videos verlasse
 ## Funktionen
 - Video wählen oder aufnehmen (iPad: „Video wählen“ bietet auch die Kamera an)
 - Skelett der kameranahen Körperseite, Knie-, Hüft-, Rumpf- und Schienbeinwinkel pro Bild
-- Hantelscheibe antippen (Mitte, optional Rand für cm) → Stangenweg und Abstand zum Mittelfuß
+- Ansicht Seite, Front oder Hinten; Übung mit Stange oder Air Squat
+- Video zuschneiden (Start/Ende) und Ausschnitt mit Overlay als Clip exportieren
+- Mitte des Stangenendes antippen → Stangenweg und Abstand zum Mittelfuß (in % der Unterschenkellänge)
 - Wiederholungen automatisch erkennen (tiefster Punkt, Winkel, Tiefe)
 - Winkelverlauf als Diagramm (antippen zum Springen), CSV-Export
 
@@ -20,5 +22,5 @@ Oder per CLI im Ordner: `npx vercel deploy`.
 
 ## Bekannte Grenzen
 - Winkel sind 2D in der Bildebene: Kamera senkrecht zur Seite und auf Hüfthöhe stellen.
-- Stange ↔ Mittelfuß in cm ist bei nahen, tiefen Kamerapositionen durch Perspektive verfälscht.
+- Stange ↔ Mittelfuß ist bei nahen, tiefen Kamerapositionen durch Perspektive verfälscht.
 - Hantel-Tracking ist einfaches Template-Matching; bei starker Verdeckung kann es abdriften.

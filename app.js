@@ -1,7 +1,7 @@
 // Squat Analyse – Prototyp
 // Läuft komplett im Browser: MediaPipe Pose Landmarker (WASM/WebGL) rechnet auf dem Gerät.
-// Alle Punkte (Gelenke, Hantelscheibe, Stangenende) lassen sich per Maus/Finger korrigieren
-// oder komplett manuell setzen und dann automatisch durchs Video verfolgen.
+// Ansichten: Seite (Winkel, Stangenweg) sowie Front/Hinten (Becken, Hüftverschiebung, Knie nach innen/außen).
+// Alle Punkte lassen sich per Maus/Finger korrigieren oder komplett manuell setzen und verfolgen.
 
 const params = new URLSearchParams(location.search);
 const MP_VERSION = '1.5.0';
@@ -9,19 +9,31 @@ const MP_BASE = params.get('mp') || `https://cdn.jsdelivr.net/npm/@mediapipe/tas
 const MODEL_URL = (m) =>
   `https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_${m}/float16/latest/pose_landmarker_${m}.task`;
 
-// MediaPipe-Landmark-Indizes (Pose, 33 Punkte)
+// MediaPipe-Landmark-Indizes (Pose, 33 Punkte). „left“ = linke Körperseite der Person.
 const IDX = {
   left:  { ear: 7, sh: 11, el: 13, wr: 15, hip: 23, knee: 25, ank: 27, heel: 29, toe: 31 },
   right: { ear: 8, sh: 12, el: 14, wr: 16, hip: 24, knee: 26, ank: 28, heel: 30, toe: 32 },
 };
-// Bearbeitbare Punkte und ihre Namen
-const JOINTS = ['sh', 'hip', 'knee', 'ank', 'heel', 'toe'];
-const BARPTS = ['hub', 'tip'];
-const NAMES = { sh: 'Schulter', hip: 'Hüfte', knee: 'Knie', ank: 'Sprunggelenk', heel: 'Ferse', toe: 'Zehen', hub: 'Scheibe', tip: 'Stangenende' };
-const BONES = [['sh', 'hip'], ['hip', 'knee'], ['knee', 'ank'], ['ank', 'heel'], ['heel', 'toe'], ['ank', 'toe']];
-const EXTRA_BONES = [['ear', 'sh'], ['sh', 'el'], ['el', 'wr']]; // nur aus der KI-Erkennung, nicht bearbeitbar
-const PLATE_CM = 45; // Standard-Durchmesser Hantelscheibe (Bumper/Olympia)
-const COLORS = { knee: '#ff9f1c', hip: '#4ea8de', trunk: '#52b788', bar: '#ffe66d', center: '#ff5dc8', edit: '#00e0ff' };
+const LMI = { shL: 11, shR: 12, hipL: 23, hipR: 24, kneeL: 25, kneeR: 26, ankL: 27, ankR: 28, toeL: 31, toeR: 32 };
+const SETS = {
+  side: {
+    joints: ['sh', 'hip', 'knee', 'ank', 'heel', 'toe'],
+    bones: [['sh', 'hip'], ['hip', 'knee'], ['knee', 'ank'], ['ank', 'heel'], ['heel', 'toe'], ['ank', 'toe']],
+  },
+  frontal: {
+    joints: ['shL', 'shR', 'hipL', 'hipR', 'kneeL', 'kneeR', 'ankL', 'ankR', 'toeL', 'toeR'],
+    bones: [['shL', 'shR'], ['hipL', 'hipR'], ['shL', 'hipL'], ['shR', 'hipR'], ['hipL', 'kneeL'], ['kneeL', 'ankL'], ['ankL', 'toeL'],
+      ['hipR', 'kneeR'], ['kneeR', 'ankR'], ['ankR', 'toeR']],
+  },
+};
+const EXTRA_BONES = [['ear', 'sh'], ['sh', 'el'], ['el', 'wr']]; // Seitenansicht, nur aus der KI-Erkennung
+const NAMES = {
+  sh: 'Schulter', hip: 'Hüfte', knee: 'Knie', ank: 'Sprunggelenk', heel: 'Ferse', toe: 'Zehen', bar: 'Stange',
+  shL: 'Schulter L', shR: 'Schulter R', hipL: 'Hüfte L', hipR: 'Hüfte R', kneeL: 'Knie L', kneeR: 'Knie R',
+  ankL: 'Sprunggelenk L', ankR: 'Sprunggelenk R', toeL: 'Zehen L', toeR: 'Zehen R',
+};
+const COLORS = { knee: '#ff9f1c', hip: '#4ea8de', trunk: '#52b788', bar: '#ffe66d', edit: '#00e0ff',
+  pelvis: '#4ea8de', shift: '#52b788', valgL: '#ff9f1c', valgR: '#ff5dc8' };
 
 const $ = (id) => document.getElementById(id);
 const video = $('video'), view = $('view'), vctx = view.getContext('2d');
@@ -31,37 +43,58 @@ const track = document.createElement('canvas'), tctx = track.getContext('2d', { 
 
 let vw = 0, vh = 0;            // Originalgröße Video
 let rate = 30;                 // Analyse-Bilder pro Sekunde
-let frames = [];               // [{t, lm:[[x,y,v]...]|null, base:{key:{x,y,v}}|null}]  (x,y normiert 0..1)
+let frames = [];               // [{t, lm, bar, base:{key:{x,y,v}}}]  (x,y normiert 0..1)
 let edits = {};                // {key: [{i, dx, dy}]}  Korrekturen als Schlüsselbilder (normiert)
-let metrics = [];              // pro Frame berechnete Werte
+let metrics = [];
 let side = 'left';
-let barSeed = null;            // {t, x, y, r, tip:{x,y}} normiert
-let analyzing = false, editMode = false, manualMode = false;
+let barSeed = null;            // {t, x, y} normiert: Mitte des Stangenendes
+let analyzing = false, editMode = false, manualMode = false, exporting = false;
+let trimA = 0, trimB = 0;      // Zuschnitt in Sekunden
 let fileName = 'video';
+
+const camView = () => $('camView').value;
+const frontal = () => camView() !== 'side';
+const J = () => (frontal() ? SETS.frontal : SETS.side);
+const barKeys = () => ($('exercise').value === 'bar' && !frontal() ? ['bar'] : []);
+const allKeys = () => [...J().joints, ...barKeys()];
+const barTaps = () => barKeys().length > 0;
 
 // ---------- Video laden ----------
 $('file').addEventListener('change', async (e) => {
   const file = e.target.files[0];
   if (!file) return;
   fileName = file.name.replace(/\.[^.]+$/, '');
-  frames = []; metrics = []; edits = {}; barSeed = null; manualMode = false; setEdit(false);
-  $('reps').textContent = 'Noch keine Analyse.';
+  resetAnalysis(); barSeed = null;
   video.src = URL.createObjectURL(file);
   video.load();
   await once(video, 'loadedmetadata');
+  trimA = 0; trimB = video.duration;
   try { await video.play(); video.pause(); } catch (_) { /* iOS: ok */ }
   vw = video.videoWidth; vh = video.videoHeight;
+  updateTrimInfo();
   const s = Math.min(1, 960 / Math.max(vw, vh));
   work.width = Math.round(vw * s); work.height = Math.round(vh * s);
   track.width = Math.round(work.width / 2); track.height = Math.round(work.height / 2);
   layout();
   await seekTo(0.01);
-  render();
   enable();
-  $('csv').disabled = true;
-  setHint('Optional: Tippe auf die Mitte der Hantelscheibe, um den Stangenweg zu verfolgen. Dann „Analysieren“ (KI) oder „Manuell setzen“.');
+  startHint();
   setStatus(`Video geladen: ${vw}×${vh}, ${video.duration.toFixed(1)} s`);
+  render();
 });
+
+function startHint() {
+  const cut = 'Optional zuerst zuschneiden („Start hier“ / „Ende hier“). ';
+  setHint(barTaps()
+    ? cut + 'Für den Stangenweg auf die Mitte des Stangenendes tippen. Dann „Analysieren“ (KI) oder „Manuell setzen“.'
+    : cut + 'Dann „Analysieren“ (KI) oder „Manuell setzen“.');
+}
+
+function resetAnalysis() {
+  frames = []; metrics = []; edits = {}; reps = []; manualMode = false; setEdit(false);
+  $('reps').textContent = 'Noch keine Analyse.';
+  $('csv').disabled = true;
+}
 
 function once(el, ev) { return new Promise((r) => el.addEventListener(ev, r, { once: true })); }
 
@@ -72,6 +105,41 @@ function seekTo(t) {
     video.currentTime = t;
   });
 }
+
+// ---------- Ansicht / Übung ----------
+function applyView() {
+  $('sideWrap').style.display = frontal() ? 'none' : '';
+  buildPanel();
+  $('legend').innerHTML = frontal()
+    ? 'Beckenneigung: Hüftlinie gegen die Waagerechte. Hüftverschiebung: Hüftmitte gegenüber der Mitte zwischen den Füßen, in % der Standbreite. Knie: Abweichung von der Linie Hüfte–Sprunggelenk (nach innen = Valgus). L/R = linke/rechte Körperseite der Person.<br>Kamera auf Hüfthöhe, gerade von vorn bzw. hinten.<br>Korrigieren: „Punkte bearbeiten“. Ohne KI: „Manuell setzen“, dann „Ab hier verfolgen“.'
+    : 'Kniewinkel und Hüftwinkel: Innenwinkel, 180° = gestreckt. Rumpf- und Schienbeinneigung: gegen die Bildsenkrechte.<br>'
+      + (barTaps() ? 'Stange: vor der Analyse auf die Mitte des Stangenendes tippen. Abstand zum Mittelfuß in % der Unterschenkellänge (US), + = vor dem Mittelfuß.<br>' : '')
+      + 'Kamera auf Hüfthöhe, senkrecht zur Seite.<br>Korrigieren: „Punkte bearbeiten“. Ohne KI: „Manuell setzen“, dann „Ab hier verfolgen“.';
+}
+$('camView').addEventListener('change', () => {
+  if (manualMode) { resetAnalysis(); setStatus('Ansicht geändert: bitte Punkte neu setzen.'); }
+  else if (frames.length) { edits = {}; buildBase(); recompute(); }
+  applyView(); if (vw && !frames.length) startHint(); render();
+});
+$('exercise').addEventListener('change', () => {
+  if (!barTaps()) barSeed = null;
+  applyView(); if (vw && !frames.length) startHint();
+  if (frames.length) recompute();
+  render();
+});
+
+// ---------- Zuschnitt ----------
+function updateTrimInfo() {
+  const full = trimA <= 0.001 && Math.abs(trimB - video.duration) < 0.01;
+  $('trimInfo').textContent = vw ? (full ? 'ganzes Video' : `${trimA.toFixed(2)} – ${trimB.toFixed(2)} s (${(trimB - trimA).toFixed(1)} s)`) : '';
+}
+function trimChanged() {
+  if (frames.length) { resetAnalysis(); setStatus('Zuschnitt geändert: bitte neu analysieren.'); }
+  updateTrimInfo(); render();
+}
+$('trimIn').addEventListener('click', () => { trimA = Math.min(video.currentTime, trimB - 0.2); trimChanged(); });
+$('trimOut').addEventListener('click', () => { trimB = Math.max(video.currentTime, trimA + 0.2); trimChanged(); });
+$('trimReset').addEventListener('click', () => { trimA = 0; trimB = video.duration; trimChanged(); });
 
 // ---------- Layout ----------
 function layout() {
@@ -87,24 +155,14 @@ function layout() {
   chart.width = Math.round(r.width * dpr); chart.height = Math.round(r.height * dpr);
   render();
 }
-window.addEventListener('resize', layout);
+window.addEventListener('resize', () => { if (!exporting) layout(); });
 
-// ---------- Hantel antippen (vor der Analyse) ----------
+// ---------- Stangenende antippen (vor der Analyse, nur Seitenansicht mit Stange) ----------
 view.addEventListener('click', (e) => {
-  if (!vw || analyzing || editMode || frames.length) return;
+  if (!vw || analyzing || editMode || frames.length || !barTaps()) return;
   const r = view.getBoundingClientRect();
-  const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
-  const sameFrame = barSeed && Math.abs(barSeed.t - video.currentTime) < 0.05;
-  if (sameFrame && barSeed.r == null) {
-    barSeed.r = Math.hypot((x - barSeed.x) * vw, (y - barSeed.y) * vh);
-    setHint(`Scheibe markiert (Ø ${PLATE_CM} cm angenommen). Optional: Tippe auf das Ende der Hantelstange (Hülse), damit der Stangen-Schwerpunkt geschätzt wird.`);
-  } else if (sameFrame && !barSeed.tip) {
-    barSeed.tip = { x, y };
-    setHint('Stangenende markiert. Jetzt „Analysieren“ oder „Manuell setzen“. Erneut tippen setzt alle Markierungen neu.');
-  } else {
-    barSeed = { t: video.currentTime, x, y, r: null, tip: null };
-    setHint('Mitte markiert. Optional: Tippe auf den äußeren Rand der Scheibe (für cm). Sonst „Analysieren“.');
-  }
+  barSeed = { t: video.currentTime, x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };
+  setHint('Stangenende markiert. Jetzt „Analysieren“ oder „Manuell setzen“. Erneut tippen verschiebt die Markierung.');
   render();
 });
 
@@ -127,8 +185,10 @@ async function createLandmarker(model) {
   }
 }
 
+const frameTime = (i) => trimA + (i + 0.25) / rate;
+const frameCount = () => Math.max(1, Math.floor((trimB - trimA) * rate));
 async function grab(i) {
-  const t = (i + 0.25) / rate;
+  const t = frameTime(i);
   await seekTo(t);
   wctx.drawImage(video, 0, 0, work.width, work.height);
   return t;
@@ -150,10 +210,11 @@ async function analyze() {
   catch (err) { setStatus('Modell konnte nicht geladen werden: ' + err.message); analyzing = false; enable(); return; }
 
   rate = +$('rate').value;
-  const n = Math.max(1, Math.floor(video.duration * rate));
+  const n = frameCount();
   frames = new Array(n); metrics = []; edits = {};
-  const seedIdx = barSeed ? Math.min(n - 1, Math.round(barSeed.t * rate)) : -1;
-  const bt = new BarTracker(rate);
+  const useBar = barSeed && barTaps() && barSeed.t >= trimA - 0.05 && barSeed.t <= trimB;
+  const seedIdx = useBar ? Math.min(n - 1, Math.max(0, Math.round((barSeed.t - trimA) * rate - 0.25))) : -1;
+  const bt = new Tracker(rate);
   const t0 = performance.now();
 
   for (let i = 0; i < n; i++) {
@@ -163,7 +224,7 @@ async function analyze() {
     let bar = null;
     if (seedIdx >= 0 && i >= seedIdx) {
       const img = trackImage();
-      bar = i === seedIdx ? bt.init(img, barSeed) : bt.update(img);
+      bar = i === seedIdx ? bt.init(img, barSeed.x, barSeed.y) : bt.update(img);
     }
     frames[i] = { t, lm, bar, base: null };
     progress(i, n, t0, 'Analysiere');
@@ -188,31 +249,9 @@ async function finish(msg) {
   setHint('');
   recompute();
   analyzing = false; enable();
-  $('csv').disabled = false;
   setStatus(msg);
+  await seekTo(frames[0].t);
   render();
-}
-
-// Hantel: Scheibe + Stangenende (starr zur Scheibe geführt)
-class BarTracker {
-  constructor(rate) { this.hub = new Tracker(rate); this.tip = new Tracker(rate); }
-  init(img, seed) {
-    const out = { hub: this.hub.init(img, seed.x, seed.y, seed.r ? seed.r / vw : null) };
-    if (seed.tip) {
-      out.tip = this.tip.init(img, seed.tip.x, seed.tip.y, null, 8);
-      this.tip.R = 8; this.off = { x: this.tip.x - this.hub.x, y: this.tip.y - this.hub.y };
-    }
-    return out;
-  }
-  update(img) {
-    const out = { hub: this.hub.update(img) };
-    if (this.off) {
-      // Suche nur um Scheibe + Start-Versatz, damit das Stangenende nicht abdriftet (z. B. ins Gegenlicht)
-      this.tip.x = this.hub.x + this.off.x; this.tip.y = this.hub.y + this.off.y;
-      out.tip = this.tip.update(img);
-    }
-    return out;
-  }
 }
 
 // Glättung: gleitender Mittelwert über 5 Bilder (Position), Sichtbarkeit bleibt
@@ -236,16 +275,19 @@ function chooseSide() {
   side = score('left') >= score('right') ? 'left' : 'right';
 }
 $('side').addEventListener('change', () => {
-  if (!frames.length || manualMode) return;
+  if (!frames.length || manualMode || frontal()) return;
   chooseSide(); buildBase(); edits = {}; recompute(); render();
 });
 
-// Basispositionen aus KI-Erkennung + Hantel-Tracking
+// Basispositionen aus KI-Erkennung + Stangen-Tracking
 function buildBase() {
   for (const f of frames) {
     const b = {};
-    if (f.lm) for (const k of JOINTS) { const p = f.lm[IDX[side][k]]; b[k] = { x: p[0], y: p[1], v: p[2] }; }
-    if (f.bar) { b.hub = { ...f.bar.hub, v: 1 }; if (f.bar.tip) b.tip = { ...f.bar.tip, v: 1 }; }
+    if (f.lm) {
+      if (frontal()) for (const k of SETS.frontal.joints) { const p = f.lm[LMI[k]]; b[k] = { x: p[0], y: p[1], v: p[2] }; }
+      else for (const k of SETS.side.joints) { const p = f.lm[IDX[side][k]]; b[k] = { x: p[0], y: p[1], v: p[2] }; }
+    }
+    if (f.bar) b.bar = { x: f.bar.x, y: f.bar.y, v: 1 };
     f.base = Object.keys(b).length ? b : null;
   }
 }
@@ -271,7 +313,6 @@ function setKey(key, i, x, y) {
   const e = ks.find((k) => k.i === i);
   if (e) { e.dx = x - b.x; e.dy = y - b.y; } else { ks.push({ i, dx: x - b.x, dy: y - b.y }); ks.sort((a, c) => a.i - c.i); }
 }
-// Position (normiert) eines Punkts in Bild i, inkl. Korrektur
 function pos(i, key) {
   const f = frames[i];
   const b = f && f.base && f.base[key];
@@ -293,22 +334,29 @@ $('manual').addEventListener('click', async () => {
   if (!vw || analyzing) return;
   video.pause();
   rate = +$('rate').value;
-  const n = Math.max(1, Math.floor(video.duration * rate));
-  const i0 = Math.min(n - 1, Math.max(0, Math.round(video.currentTime * rate - 0.25)));
-  // Startfigur in der Bildmitte, Hantel aus den Tipps oder als Vorschlag oben
-  const hub = barSeed ? { x: barSeed.x, y: barSeed.y } : { x: 0.5, y: 0.25 };
-  const tip = barSeed && barSeed.tip ? barSeed.tip : { x: hub.x, y: hub.y - 0.04 };
-  const start = {
-    sh: { x: 0.5, y: 0.32 }, hip: { x: 0.5, y: 0.52 }, knee: { x: 0.56, y: 0.68 },
-    ank: { x: 0.5, y: 0.84 }, heel: { x: 0.47, y: 0.86 }, toe: { x: 0.57, y: 0.86 }, hub, tip,
-  };
+  const n = frameCount();
+  const i0 = Math.min(n - 1, Math.max(0, Math.round((video.currentTime - trimA) * rate - 0.25)));
+  let start;
+  if (frontal()) {
+    // Person von vorn: ihre linke Seite ist im Bild rechts; von hinten links
+    const L = camView() === 'front' ? 1 : -1, c = 0.5;
+    const P = (dx, y) => ({ x: c + dx, y });
+    start = {
+      shL: P(0.09 * L, 0.32), shR: P(-0.09 * L, 0.32), hipL: P(0.06 * L, 0.52), hipR: P(-0.06 * L, 0.52),
+      kneeL: P(0.07 * L, 0.68), kneeR: P(-0.07 * L, 0.68), ankL: P(0.07 * L, 0.84), ankR: P(-0.07 * L, 0.84),
+      toeL: P(0.09 * L, 0.87), toeR: P(-0.09 * L, 0.87),
+    };
+  } else {
+    start = { sh: { x: 0.5, y: 0.32 }, hip: { x: 0.5, y: 0.52 }, knee: { x: 0.56, y: 0.68 }, ank: { x: 0.5, y: 0.84 }, heel: { x: 0.47, y: 0.86 }, toe: { x: 0.57, y: 0.86 } };
+    if (barTaps()) start.bar = barSeed ? { x: barSeed.x, y: barSeed.y } : { x: 0.5, y: 0.25 };
+  }
   for (const k in start) start[k].v = 1;
-  frames = Array.from({ length: n }, (_, i) => ({ t: (i + 0.25) / rate, lm: null, bar: null, base: JSON.parse(JSON.stringify(start)) }));
+  frames = Array.from({ length: n }, (_, i) => ({ t: frameTime(i), lm: null, bar: null, base: JSON.parse(JSON.stringify(start)) }));
   edits = {}; metrics = []; manualMode = true;
   await seekTo(frames[i0].t);
   enable();
   setEdit(true);
-  setHint('Ziehe jeden beschrifteten Punkt auf das passende Gelenk bzw. auf Scheibe und Stangenende. Dann „Ab hier verfolgen“.');
+  setHint('Ziehe jeden beschrifteten Punkt auf das passende Gelenk' + (barKeys().length ? ' und „Stange“ auf die Mitte des Stangenendes' : '') + '. Dann „Ab hier verfolgen“.');
   setStatus('Manueller Modus: Punkte setzen.');
   recompute(); render();
 });
@@ -318,10 +366,10 @@ async function retrack() {
   if (!frames.length || analyzing) return;
   analyzing = true; video.pause(); disableAll();
   const n = frames.length, i0 = frameIndexAt(video.currentTime);
-  // Reihenfolge: Füße zuerst, dann die Kette nach oben. In der Seitenansicht bleiben Segmentlängen
-  // (Unterschenkel, Oberschenkel, Rumpf) nahezu gleich, das hält die Gelenke auf Kurs.
-  const ORDER = ['heel', 'toe', 'ank', 'knee', 'hip', 'sh', 'hub', 'tip'];
-  const PARENT = { knee: 'ank', hip: 'knee', sh: 'hip' };
+  // Seitenansicht: Füße zuerst, dann die Kette nach oben; Segmentlängen bleiben dort nahezu gleich
+  const ORDER = frontal() ? ['toeL', 'toeR', 'ankL', 'ankR', 'kneeL', 'kneeR', 'hipL', 'hipR', 'shL', 'shR']
+    : ['heel', 'toe', 'ank', 'knee', 'hip', 'sh', 'bar'];
+  const PARENT = frontal() ? {} : { knee: 'ank', hip: 'knee', sh: 'hip' };
   const keys = ORDER.filter((k) => pos(i0, k));
   const start = Object.fromEntries(keys.map((k) => [k, pos(i0, k)]));
   const trackers = {}, segLen = {};
@@ -333,11 +381,7 @@ async function retrack() {
     for (const k of keys) {
       if (i === i0) {
         trackers[k] = new Tracker(rate);
-        b[k] = trackers[k].init(img, start[k].x, start[k].y, null, k === 'tip' ? 8 : 12);
-        if (k === 'tip' && trackers.hub) { trackers.tip.R = 8; trackers.tipOff = { x: trackers.tip.x - trackers.hub.x, y: trackers.tip.y - trackers.hub.y }; }
-      } else if (k === 'tip' && trackers.tipOff) {
-        trackers.tip.x = trackers.hub.x + trackers.tipOff.x; trackers.tip.y = trackers.hub.y + trackers.tipOff.y;
-        b[k] = trackers.tip.update(img);
+        b[k] = trackers[k].init(img, start[k].x, start[k].y);
       } else if (PARENT[k] && trackers[PARENT[k]] && segLen[k]) {
         const par = trackers[PARENT[k]], L = segLen[k];
         b[k] = trackers[k].update(img, (x, y) => Math.abs(Math.hypot(x - par.x, y - par.y) - L) <= L * 0.1);
@@ -348,13 +392,11 @@ async function retrack() {
     frames[i].base = { ...frames[i].base, ...b };
     progress(i - i0, n - i0, t0, 'Verfolge', i);
   }
-  // Bilder vor dem Startbild übernehmen die Startposition, wenn sie noch nie verfolgt wurden
   for (let i = 0; i < i0; i++) if (!frames[i].tracked) frames[i].base = JSON.parse(JSON.stringify(start));
   for (let i = i0; i < n; i++) frames[i].tracked = true;
-  // Korrekturen ab hier sind jetzt in der Verfolgung enthalten
   for (const k of Object.keys(edits)) edits[k] = edits[k].filter((e) => e.i < i0);
-  await seekTo(frames[i0].t);
-  finish('Verfolgt. Spring zu Stellen, an denen ein Punkt danebenliegt, zieh ihn zurecht und klick erneut „Ab hier verfolgen“.');
+  await finish('Verfolgt. Spring zu Stellen, an denen ein Punkt danebenliegt, zieh ihn zurecht und klick erneut „Ab hier verfolgen“.');
+  await seekTo(frames[i0].t); render();
 }
 
 // ---------- Tracker (normierte Kreuzkorrelation, Graustufen) ----------
@@ -380,9 +422,9 @@ class Tracker {
     for (let i = 0; i < n; i++) p[i] /= norm;
     return p;
   }
-  init(img, nx, ny, rNorm, fixedH) {
+  init(img, nx, ny, H = 12) {
     const G = this.gray(img);
-    this.H = fixedH || (rNorm ? Math.max(8, Math.min(24, Math.round(rNorm * G.w * 0.6))) : 12);
+    this.H = H;
     this.x = Math.round(nx * G.w); this.y = Math.round(ny * G.h);
     this.orig = this.patch(G, this.x, this.y);
     this.last = this.orig.slice();
@@ -403,7 +445,7 @@ class Tracker {
     }
     if (accept && cx != null) { best = bestC; bx = cx; by = cy; }
     this.x = bx; this.y = by;
-    if (best > 0.5) this.last = this.patch(G, bx, by); // nur bei sicherem Treffer nachführen
+    if (best > 0.5) this.last = this.patch(G, bx, by);
     return { x: bx / G.w, y: by / G.h, score: best };
   }
 }
@@ -414,96 +456,146 @@ function angle(a, b, c) {
   const cos = (v1x * v2x + v1y * v2y) / (Math.hypot(v1x, v1y) * Math.hypot(v2x, v2y));
   return Math.acos(Math.max(-1, Math.min(1, cos))) * 180 / Math.PI;
 }
-// Neigung der Strecke unten→oben gegen die Bildsenkrechte
 const incline = (lower, upper) => Math.atan2(Math.abs(upper.x - lower.x), lower.y - upper.y) * 180 / Math.PI;
 const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
 
-function recompute() { computeMetrics(); findReps(); updateEditInfo(); }
+let plausible = true;
+function recompute() { metrics = frontal() ? frontalMetrics() : sideMetrics(); plausible = !frontal() || frontalPlausible(); findReps(); updateEditInfo(); }
 
-function computeMetrics() {
+function sideMetrics() {
   const far = side === 'left' ? 'right' : 'left';
-  metrics = frames.map((f, i) => {
+  return frames.map((f, i) => {
     const P = {};
-    for (const k of JOINTS) { P[k] = px(pos(i, k)); if (!P[k]) return null; }
+    for (const k of SETS.side.joints) { P[k] = px(pos(i, k)); if (!P[k]) return null; }
     const { sh, hip, knee, ank, heel, toe } = P;
-    let midfootX = (heel.x + toe.x) / 2, shM = sh;
+    let midfootX = (heel.x + toe.x) / 2;
     if (f.lm) {
-      // Mittelfuß aus beiden Füßen, wenn der hintere Fuß sicher erkannt ist; Körpermitte aus beiden Schultern
-      const Q = (k) => { const p = f.lm[IDX[far][k]]; return { x: p[0] * vw, y: p[1] * vh, v: p[2] }; };
+      // Mittelfuß aus beiden Füßen, wenn der hintere Fuß sicher erkannt ist
+      const Q = (k) => { const p = f.lm[IDX[far][k]]; return { x: p[0] * vw, v: p[2] }; };
       const fh = Q('heel'), ft = Q('toe');
       if (Math.min(fh.v, ft.v) > 0.3) midfootX = (midfootX + (fh.x + ft.x) / 2) / 2;
-      const o = offsetAt('sh', i), fs = Q('sh');
-      shM = mid(sh, { x: fs.x + o.dx * vw, y: fs.y + o.dy * vh });
     }
     const m = {
-      knee: angle(hip, knee, ank),
-      hip: angle(sh, hip, knee),
-      trunk: incline(hip, sh),
-      shank: incline(ank, knee),
-      midfootX,
-      shankLen: Math.hypot(knee.x - ank.x, knee.y - ank.y),
-      facing: Math.sign(toe.x - heel.x) || 1,
-      // Tiefe: Hüftgelenk relativ zum Kniegelenk, in Oberschenkellängen (+ = Hüfte tiefer)
-      depth: (hip.y - knee.y) / Math.hypot(hip.x - knee.x, hip.y - knee.y),
-      barOffset: null,
+      knee: angle(hip, knee, ank), hip: angle(sh, hip, knee), trunk: incline(hip, sh), shank: incline(ank, knee),
+      midfootX, facing: Math.sign(toe.x - heel.x) || 1,
+      depth: (hip.y - knee.y) / Math.hypot(hip.x - knee.x, hip.y - knee.y), barOffset: null,
     };
-    const hub = px(pos(i, 'hub'));
-    if (hub) m.barC = barCenter(hub, px(pos(i, 'tip')), shM);
+    const bar = barKeys().length ? px(pos(i, 'bar')) : null;
+    if (bar) m.barOffset = (bar.x - midfootX) * m.facing / Math.hypot(knee.x - ank.x, knee.y - ank.y) * 100; // + = vor dem Mittelfuß
+    m.signal = 180 - m.knee; // für die Wiederholungserkennung: größer = tiefer
     return m;
   });
-  // Schwerpunkt-Schätzung glätten (gleitender Mittelwert über 7 Bilder) und Abstand zum Mittelfuß
-  const raw = metrics.map((m) => (m && m.barC ? { ...m.barC } : null));
-  metrics.forEach((m, i) => {
-    if (!m || !raw[i]) return;
-    let sx = 0, sy = 0, c = 0;
-    for (let k = -3; k <= 3; k++) { const q = raw[i + k]; if (q) { sx += q.x; sy += q.y; c++; } }
-    m.barC = { x: sx / c, y: sy / c };
-    const dx = (m.barC.x - m.midfootX) * m.facing; // + = vor dem Mittelfuß
-    m.barOffset = barSeed && barSeed.r ? dx * PLATE_CM / (2 * barSeed.r) : dx / m.shankLen * 100;
+}
+
+// Front/Hinten: Becken, Hüftverschiebung, Knie-Abweichung, Schultern, Tiefe
+function frontalMetrics() {
+  const out = frames.map((f, i) => {
+    const P = {};
+    for (const k of SETS.frontal.joints) { P[k] = px(pos(i, k)); if (!P[k]) return null; }
+    const hipM = mid(P.hipL, P.hipR), ankM = mid(P.ankL, P.ankR);
+    const toLeft = Math.sign(P.hipL.x - P.hipR.x) || 1; // Bildrichtung zur linken Körperseite
+    const stance = Math.abs(P.ankL.x - P.ankR.x) || 1;
+    const tilt = (l, r) => Math.atan2(l.y - r.y, Math.abs(l.x - r.x)) * 180 / Math.PI; // + = links tiefer
+    // Knie: Winkelabweichung von der Linie Hüfte–Sprunggelenk; + = zur Körpermitte (Valgus)
+    const valg = (hip, knee, ank, medialDir) => {
+      const dev = 180 - angle(hip, knee, ank);
+      const t = (knee.y - hip.y) / ((ank.y - hip.y) || 1);
+      const lineX = hip.x + (ank.x - hip.x) * t;
+      return dev * (Math.sign((knee.x - lineX) * medialDir) || 1);
+    };
+    return {
+      pelvis: tilt(P.hipL, P.hipR),
+      shTilt: tilt(P.shL, P.shR),
+      shift: (hipM.x - ankM.x) * toLeft / stance * 100, // + = Richtung linke Körperseite
+      valgL: valg(P.hipL, P.kneeL, P.ankL, -toLeft),
+      valgR: valg(P.hipR, P.kneeR, P.ankR, toLeft),
+      height: ankM.y - hipM.y, hipM, ankM,
+    };
+  });
+  const stand = Math.max(...out.filter(Boolean).map((m) => m.height), 1);
+  out.forEach((m) => { if (m) { m.drop = Math.max(0, 1 - m.height / stand); m.signal = m.drop * 100; } });
+  return out;
+}
+
+// Front/Hinten nur sinnvoll, wenn Hüften deutlich nebeneinander liegen (sonst Werte durch kleine Abstände riesig)
+function frontalPlausible() {
+  const r = frames.map((f, i) => {
+    const a = px(pos(i, 'hipL')), b = px(pos(i, 'hipR')), k = px(pos(i, 'kneeL')), n = px(pos(i, 'ankL'));
+    return a && b && k && n ? Math.abs(a.x - b.x) / (Math.hypot(a.x - k.x, a.y - k.y) + Math.hypot(k.x - n.x, k.y - n.y)) : null;
+  }).filter((v) => v != null).sort((x, y) => x - y);
+  return !r.length || r[Math.floor(r.length / 2)] > 0.12;
+}
+
+// ---------- Formatierung / Panel ----------
+const deg = (v) => `${v.toFixed(0)}°`;
+const sidedTilt = (v) => (Math.abs(v) < 1 ? 'gerade' : `${Math.abs(v).toFixed(0)}° ${v > 0 ? 'links' : 'rechts'} tiefer`);
+const shiftTxt = (v) => (Math.abs(v) < 2 ? 'mittig' : `${Math.abs(v).toFixed(0)} % nach ${v > 0 ? 'links' : 'rechts'}`);
+const valgTxt = (v) => (Math.abs(v) < 2 ? 'gerade' : `${Math.abs(v).toFixed(0)}° nach ${v > 0 ? 'innen' : 'außen'}`);
+const fmtBar = (v, sign = true) => `${sign && v >= 0 ? '+' : ''}${v.toFixed(0)} % US`;
+const depthTxt = (d) => (d > 0.05 ? 'Hüfte unter Knie' : d < -0.05 ? 'über Parallel' : 'etwa parallel');
+
+function panelRows() {
+  if (frontal()) return [
+    ['Beckenneigung', (m) => sidedTilt(m.pelvis)], ['Hüftverschiebung', (m) => shiftTxt(m.shift)],
+    ['Knie links', (m) => valgTxt(m.valgL)], ['Knie rechts', (m) => valgTxt(m.valgR)],
+    ['Schulterneigung', (m) => sidedTilt(m.shTilt)], ['Tiefe (Hüfte gesunken)', (m) => `${(m.drop * 100).toFixed(0)} % Beinlänge`],
+  ];
+  const rows = [['Kniewinkel', (m) => deg(m.knee)], ['Hüftwinkel', (m) => deg(m.hip)], ['Rumpfneigung', (m) => deg(m.trunk)],
+    ['Schienbeinneigung', (m) => deg(m.shank)], ['Tiefe', (m) => depthTxt(m.depth)]];
+  if (barKeys().length) rows.push(['Stange ↔ Mittelfuß', (m) => (m.barOffset != null ? fmtBar(m.barOffset) : '–')]);
+  return rows;
+}
+function buildPanel() {
+  const t = $('now'); t.innerHTML = '';
+  panelRows().forEach(([name], j) => {
+    const tr = document.createElement('tr');
+    const a = document.createElement('td'); a.textContent = name;
+    const b = document.createElement('td'); b.id = 'pv' + j; b.textContent = '–';
+    tr.append(a, b); t.appendChild(tr);
   });
 }
+function updatePanel(m) { if (!plausible) m = null; panelRows().forEach(([, fn], j) => { const el = $('pv' + j); if (el) el.textContent = m ? fn(m) : '–'; }); }
 
-// Stangen-Schwerpunkt: liegt auf der Stangenachse (Stangenende -> Scheibenmitte) in der Körpermitte.
-// Schätzung: Punkt der Achse, der der Schultermitte am nächsten liegt (die Stange liegt auf den Schultern).
-function barCenter(hub, tip, shM) {
-  if (!tip) return hub;
-  const d = { x: hub.x - tip.x, y: hub.y - tip.y }, len2 = d.x * d.x + d.y * d.y;
-  if (len2 < 9) return hub; // Achse kaum sichtbar (Kamera exakt seitlich) -> Scheibenmitte = Schwerpunkt
-  const u = Math.max(1, Math.min(20, ((shM.x - tip.x) * d.x + (shM.y - tip.y) * d.y) / len2));
-  return { x: tip.x + u * d.x, y: tip.y + u * d.y };
-}
-
+// ---------- Wiederholungen ----------
 let reps = [];
 function findReps() {
   reps = [];
-  let state = 'top', start = 0, minI = -1;
+  const [START, END, MIN] = frontal() ? [15, 8, 20] : [40, 25, 60];
+  let state = 'top', start = 0, maxI = -1;
   metrics.forEach((m, i) => {
     if (!m) return;
-    if (state === 'top' && m.knee < 140) { state = 'down'; start = i; minI = i; }
+    if (state === 'top' && m.signal > START) { state = 'down'; start = i; maxI = i; }
     else if (state === 'down') {
-      if (m.knee < metrics[minI].knee) minI = i;
-      if (m.knee > 155) {
-        if (metrics[minI].knee < 120) reps.push({ start, bottom: minI, end: i });
-        state = 'top';
-      }
+      if (m.signal > metrics[maxI].signal) maxI = i;
+      if (m.signal < END) { if (metrics[maxI].signal > MIN) reps.push({ start, bottom: maxI, end: i }); state = 'top'; }
     }
   });
   const box = $('reps');
+  if (!plausible) {
+    box.textContent = 'Das Video sieht nicht nach Front- oder Rückansicht aus (Hüften und Füße liegen fast übereinander). Bitte Ansicht prüfen oder die Punkte korrigieren.';
+    return;
+  }
   if (!reps.length) { box.textContent = frames.length ? 'Keine vollständige Wiederholung erkannt.' : 'Noch keine Analyse.'; return; }
   box.innerHTML = '';
   reps.forEach((r, k) => {
-    const m = metrics[r.bottom];
-    const offs = metrics.slice(r.start, r.end + 1).filter((x) => x && x.barOffset != null).map((x) => x.barOffset);
-    const barTxt = offs.length ? ` · Stange max. ${fmtBar(Math.max(...offs.map(Math.abs)), false)} vom Mittelfuß` : '';
+    const m = metrics[r.bottom], span = metrics.slice(r.start, r.end + 1).filter(Boolean);
+    const maxAbs = (key) => span.reduce((a, x) => (Math.abs(x[key]) > Math.abs(a) ? x[key] : a), 0);
+    const maxPos = (key) => Math.max(0, ...span.map((x) => x[key]));
+    let txt;
+    if (frontal()) {
+      txt = `Tiefe ${(m.drop * 100).toFixed(0)} % · Becken max. ${sidedTilt(maxAbs('pelvis'))} · Hüfte max. ${shiftTxt(maxAbs('shift'))}`
+        + ` · Knie innen max. L ${maxPos('valgL').toFixed(0)}° / R ${maxPos('valgR').toFixed(0)}°`;
+    } else {
+      const offs = span.filter((x) => x.barOffset != null).map((x) => x.barOffset);
+      txt = `Knie ${m.knee.toFixed(0)}° · Hüfte ${m.hip.toFixed(0)}° · Rumpf ${m.trunk.toFixed(0)}° · ${depthTxt(m.depth)}`
+        + (offs.length ? ` · Stange max. ${fmtBar(Math.max(...offs.map(Math.abs)), false)} vom Mittelfuß` : '');
+    }
     const d = document.createElement('div');
-    d.textContent = `#${k + 1} @ ${frames[r.bottom].t.toFixed(2)} s · Knie ${m.knee.toFixed(0)}° · Hüfte ${m.hip.toFixed(0)}° · Rumpf ${m.trunk.toFixed(0)}° · ${depthTxt(m.depth)}${barTxt}`;
+    d.textContent = `#${k + 1} @ ${frames[r.bottom].t.toFixed(2)} s · ${txt}`;
     d.addEventListener('click', async () => { video.pause(); await seekTo(frames[r.bottom].t); render(); });
     box.appendChild(d);
   });
 }
-const barUnit = () => (barSeed && barSeed.r ? 'cm' : '% US');
-const fmtBar = (v, sign = true) => `${sign && v >= 0 ? '+' : ''}${v.toFixed(barUnit() === 'cm' ? 1 : 0)} ${barUnit()}`;
-const depthTxt = (d) => (d > 0.05 ? 'Hüfte unter Knie' : d < -0.05 ? 'über Parallel' : 'etwa parallel');
 
 // ---------- Bearbeiten (Punkte ziehen) ----------
 $('edit').addEventListener('click', () => setEdit(!editMode));
@@ -533,7 +625,7 @@ view.addEventListener('pointerdown', (e) => {
   if (!editMode || analyzing) return;
   const c = canvasPoint(e), i = frameIndexAt(video.currentTime);
   let best = null, bd = 32; // Fangradius in CSS-Pixeln (fingerfreundlich)
-  for (const k of [...JOINTS, ...BARPTS]) {
+  for (const k of allKeys()) {
     const p = pos(i, k); if (!p) continue;
     const d = Math.hypot((p.x - c.x) * c.cssW, (p.y - c.y) * c.cssH);
     if (d < bd) { bd = d; best = k; }
@@ -548,7 +640,7 @@ view.addEventListener('pointermove', (e) => {
   if (!drag) return;
   const c = canvasPoint(e);
   setKey(drag.key, drag.i, Math.min(1, Math.max(0, c.x)), Math.min(1, Math.max(0, c.y)));
-  computeMetrics(); // schnell genug für flüssiges Ziehen
+  metrics = frontal() ? frontalMetrics() : sideMetrics();
   render();
   e.preventDefault();
 });
@@ -557,92 +649,92 @@ view.addEventListener('pointerup', endDrag);
 view.addEventListener('pointercancel', endDrag);
 
 // ---------- Darstellung ----------
-function frameIndexAt(t) { return frames.length ? Math.max(0, Math.min(frames.length - 1, Math.round(t * rate - 0.25))) : -1; }
+function frameIndexAt(t) { return frames.length ? Math.max(0, Math.min(frames.length - 1, Math.round((t - trimA) * rate - 0.25))) : -1; }
 
 function render() {
   if (!vw) return;
   drawFrame(frameIndexAt(video.currentTime));
-  drawChart();
+  if (!exporting) drawChart();
   $('time').textContent = `${video.currentTime.toFixed(2)} s`;
   if (!seeking && video.duration) $('seek').value = Math.round(video.currentTime / video.duration * 1000);
 }
 
 const sizes = () => { const W = view.width; return { W, H: view.height, lw: Math.max(2, W / 180), fs: Math.max(12, W / 28) }; };
 
-// Vorschau während der Analyse/Verfolgung
 function drawLive(i) {
   const { W, H, lw } = sizes();
   vctx.drawImage(video, 0, 0, W, H);
   const f = frames[i]; if (!f) return;
-  const pts = {};
+  const set = J(), pts = {};
   if (f.lm) {
-    const s = ['knee', 'ank', 'heel', 'toe'].reduce((a, k) => a + f.lm[IDX.left[k]][2] - f.lm[IDX.right[k]][2], 0) >= 0 ? 'left' : 'right';
-    for (const k of JOINTS) { const p = f.lm[IDX[s][k]]; pts[k] = { x: p[0] * W, y: p[1] * H }; }
-  } else if (f.base) for (const k of JOINTS) if (f.base[k]) pts[k] = { x: f.base[k].x * W, y: f.base[k].y * H };
+    if (frontal()) for (const k of set.joints) { const p = f.lm[LMI[k]]; pts[k] = { x: p[0] * W, y: p[1] * H }; }
+    else {
+      const s = ['knee', 'ank', 'heel', 'toe'].reduce((a, k) => a + f.lm[IDX.left[k]][2] - f.lm[IDX.right[k]][2], 0) >= 0 ? 'left' : 'right';
+      for (const k of set.joints) { const p = f.lm[IDX[s][k]]; pts[k] = { x: p[0] * W, y: p[1] * H }; }
+    }
+  } else if (f.base) for (const k of set.joints) if (f.base[k]) pts[k] = { x: f.base[k].x * W, y: f.base[k].y * H };
   vctx.strokeStyle = '#fff'; vctx.lineWidth = lw * 1.4; vctx.lineCap = 'round';
-  for (const [a, b] of BONES) if (pts[a] && pts[b]) { vctx.beginPath(); vctx.moveTo(pts[a].x, pts[a].y); vctx.lineTo(pts[b].x, pts[b].y); vctx.stroke(); }
-  const hub = f.bar ? f.bar.hub : f.base && f.base.hub;
-  if (hub) dot(hub.x * W, hub.y * H, lw * 2.5, COLORS.bar);
+  for (const [a, b] of set.bones) if (pts[a] && pts[b]) { vctx.beginPath(); vctx.moveTo(pts[a].x, pts[a].y); vctx.lineTo(pts[b].x, pts[b].y); vctx.stroke(); }
+  const bar = f.bar || (f.base && f.base.bar);
+  if (bar) dot(bar.x * W, bar.y * H, lw * 2.5, COLORS.bar);
 }
 
 function drawFrame(i) {
   const { W, H, lw, fs } = sizes(), sx = W / vw, sy = H / vh;
   vctx.drawImage(video, 0, 0, W, H);
 
-  if (barSeed && !frames.length) {
-    dot(barSeed.x * W, barSeed.y * H, lw * 3, COLORS.bar);
-    if (barSeed.tip) dot(barSeed.tip.x * W, barSeed.tip.y * H, lw * 2.5, COLORS.bar);
-    if (barSeed.r) { vctx.strokeStyle = COLORS.bar; vctx.lineWidth = lw; vctx.beginPath(); vctx.arc(barSeed.x * W, barSeed.y * H, barSeed.r * sx, 0, Math.PI * 2); vctx.stroke(); }
-  }
+  if (barSeed && barTaps() && !frames.length) dot(barSeed.x * W, barSeed.y * H, lw * 3, COLORS.bar);
   if (i < 0 || !frames[i]) { updatePanel(null); return; }
-  const f = frames[i];
+  const f = frames[i], m = metrics[i], set = J();
   const C = (k) => { const p = pos(i, k); return p ? { x: p.x * W, y: p.y * H, v: p.v } : null; };
-
-  // Stangenweg (Scheibe) der letzten 3 s
-  trail((k) => { const p = pos(k, 'hub'); return p ? { x: p.x * W, y: p.y * H } : null; }, i, COLORS.bar, lw);
-  const hub = C('hub'), tip = C('tip');
-  if (hub) dot(hub.x, hub.y, lw * 2.5, COLORS.bar);
-  if (tip) dot(tip.x, tip.y, lw * 2, COLORS.bar);
-  const m = metrics[i];
-  if (m && m.barC && tip) {
-    trail((k) => (metrics[k] && metrics[k].barC && pos(k, 'tip') ? { x: metrics[k].barC.x * sx, y: metrics[k].barC.y * sy } : null), i, COLORS.center, lw);
-    vctx.save(); vctx.setLineDash([lw * 2, lw * 2]); vctx.strokeStyle = COLORS.bar; vctx.lineWidth = lw * 0.8;
-    vctx.beginPath(); vctx.moveTo(tip.x, tip.y); vctx.lineTo(m.barC.x * sx, m.barC.y * sy); vctx.stroke(); vctx.restore();
-    dot(m.barC.x * sx, m.barC.y * sy, lw * 3, COLORS.center);
-  }
-
-  const P = {}; for (const k of JOINTS) P[k] = C(k);
-  if (P.heel && P.toe) {
-    // Mittelfuß-Lot
-    const mx = m ? m.midfootX * sx : (P.heel.x + P.toe.x) / 2;
-    vctx.save(); vctx.setLineDash([lw * 3, lw * 3]); vctx.strokeStyle = 'rgba(255,255,255,.55)'; vctx.lineWidth = lw * 0.7;
-    vctx.beginPath(); vctx.moveTo(mx, 0); vctx.lineTo(mx, H); vctx.stroke(); vctx.restore();
-  }
-  // Skelett
+  const line = (A, B, a, color = '255,255,255', w = 1.4) => { vctx.strokeStyle = `rgba(${color},${a})`; vctx.lineWidth = lw * w; vctx.beginPath(); vctx.moveTo(A.x, A.y); vctx.lineTo(B.x, B.y); vctx.stroke(); };
+  const dashed = (x1, y1, x2, y2, color, w = 0.7) => { vctx.save(); vctx.setLineDash([lw * 3, lw * 3]); vctx.strokeStyle = color; vctx.lineWidth = lw * w; vctx.beginPath(); vctx.moveTo(x1, y1); vctx.lineTo(x2, y2); vctx.stroke(); vctx.restore(); };
   vctx.lineCap = 'round';
-  const line = (A, B, a) => { vctx.strokeStyle = `rgba(255,255,255,${a})`; vctx.lineWidth = lw * 1.4; vctx.beginPath(); vctx.moveTo(A.x, A.y); vctx.lineTo(B.x, B.y); vctx.stroke(); };
-  if (f.lm && !editMode) {
-    const L = (k) => (k === 'sh' ? P.sh : { x: f.lm[IDX[side][k]][0] * W, y: f.lm[IDX[side][k]][1] * H, v: f.lm[IDX[side][k]][2] });
-    for (const [a, b] of EXTRA_BONES) { const A = L(a), B = L(b); if (A && B) line(A, B, 0.35 + 0.5 * Math.min(A.v ?? 1, B.v ?? 1)); }
+  const P = {}; for (const k of set.joints) P[k] = C(k);
+
+  if (!frontal()) {
+    if (barKeys().length) {
+      // Stangenweg der letzten 3 s
+      trail((k) => { const p = pos(k, 'bar'); return p ? { x: p.x * W, y: p.y * H } : null; }, i, COLORS.bar, lw);
+      const bar = C('bar');
+      if (bar) dot(bar.x, bar.y, lw * 2.8, COLORS.bar);
+    }
+    if (P.heel && P.toe) { const mx = m ? m.midfootX * sx : (P.heel.x + P.toe.x) / 2; dashed(mx, 0, mx, H, 'rgba(255,255,255,.55)'); }
+    if (f.lm && !editMode) {
+      const L = (k) => (k === 'sh' ? P.sh : { x: f.lm[IDX[side][k]][0] * W, y: f.lm[IDX[side][k]][1] * H, v: f.lm[IDX[side][k]][2] });
+      for (const [a, b] of EXTRA_BONES) { const A = L(a), B = L(b); if (A && B) line(A, B, 0.35 + 0.5 * Math.min(A.v ?? 1, B.v ?? 1)); }
+    }
+  } else if (m) {
+    // Lot durch die Mitte zwischen den Füßen und Spur der Hüftmitte
+    dashed(m.ankM.x * sx, 0, m.ankM.x * sx, H, 'rgba(255,255,255,.55)');
+    trail((k) => (metrics[k] ? { x: metrics[k].hipM.x * sx, y: metrics[k].hipM.y * sy } : null), i, COLORS.shift, lw);
+    dot(m.hipM.x * sx, m.hipM.y * sy, lw * 2.5, COLORS.shift);
   }
-  for (const [a, b] of BONES) if (P[a] && P[b]) line(P[a], P[b], 0.35 + 0.65 * Math.min(P[a].v, P[b].v));
+  for (const [a, b] of set.bones) if (P[a] && P[b]) {
+    const hl = frontal() && ((a === 'hipL' && b === 'hipR') || (a === 'shL' && b === 'shR'));
+    line(P[a], P[b], 0.35 + 0.65 * Math.min(P[a].v, P[b].v), hl ? '78,168,222' : '255,255,255', hl ? 2 : 1.4);
+  }
 
   if (editMode) {
-    // Griffe mit Namen
-    for (const k of [...JOINTS, ...BARPTS]) {
+    for (const k of allKeys()) {
       const p = C(k); if (!p) continue;
       const corrected = edits[k] && edits[k].some((e) => e.i === i);
       vctx.lineWidth = lw; vctx.strokeStyle = '#000';
-      dot(p.x, p.y, lw * 3.2, corrected ? COLORS.edit : (BARPTS.includes(k) ? COLORS.bar : '#fff'));
+      dot(p.x, p.y, lw * 3.2, corrected ? COLORS.edit : (k === 'bar' ? COLORS.bar : '#fff'));
       vctx.beginPath(); vctx.arc(p.x, p.y, lw * 3.2, 0, Math.PI * 2); vctx.stroke();
       tag(NAMES[k], p, fs * 0.6);
     }
   } else {
-    for (const k of JOINTS) if (P[k]) dot(P[k].x, P[k].y, lw * 1.6, P[k].v > 0.5 ? '#fff' : '#ff6b6b');
-    if (m) {
+    for (const k of set.joints) if (P[k]) dot(P[k].x, P[k].y, lw * 1.6, P[k].v > 0.5 ? '#fff' : '#ff6b6b');
+    if (m && !frontal()) {
       label(`${m.knee.toFixed(0)}°`, P.knee, COLORS.knee, fs, m.facing);
       label(`${m.hip.toFixed(0)}°`, P.hip, COLORS.hip, fs, -m.facing);
       label(`Rumpf ${m.trunk.toFixed(0)}°`, P.sh, COLORS.trunk, fs * 0.8, -m.facing);
+    } else if (m) {
+      const dirL = Math.sign(P.kneeL.x - P.kneeR.x) || 1;
+      label(valgTxt(m.valgL), P.kneeL, COLORS.valgL, fs * 0.7, dirL);
+      label(valgTxt(m.valgR), P.kneeR, COLORS.valgR, fs * 0.7, -dirL);
+      label(`Becken ${sidedTilt(m.pelvis)}`, { x: m.hipM.x * sx, y: m.hipM.y * sy - fs * 1.4 }, COLORS.pelvis, fs * 0.7, 1);
     }
   }
   updatePanel(m);
@@ -659,6 +751,7 @@ function trail(get, i, color, lw) {
 }
 function dot(x, y, r, c) { vctx.fillStyle = c; vctx.beginPath(); vctx.arc(x, y, r, 0, Math.PI * 2); vctx.fill(); }
 function label(text, p, color, fs, dir) {
+  if (!p) return;
   vctx.font = `600 ${fs}px -apple-system, sans-serif`;
   const w = vctx.measureText(text).width, pad = fs * 0.3;
   const x = dir > 0 ? p.x + fs * 0.8 : p.x - fs * 0.8 - w - 2 * pad, y = p.y - fs * 0.6;
@@ -672,26 +765,21 @@ function tag(text, p, fs) {
   vctx.fillStyle = '#fff'; vctx.fillText(text, x + pad, y + fs * 1.1);
 }
 
-function updatePanel(m) {
-  const f = (v) => (v == null ? '–' : `${v.toFixed(0)}°`);
-  $('vKnee').textContent = m ? f(m.knee) : '–';
-  $('vHip').textContent = m ? f(m.hip) : '–';
-  $('vTrunk').textContent = m ? f(m.trunk) : '–';
-  $('vShank').textContent = m ? f(m.shank) : '–';
-  $('vBar').textContent = m && m.barOffset != null ? fmtBar(m.barOffset) : '–';
-  $('vDepth').textContent = m ? depthTxt(m.depth) : '–';
-}
-
 function drawChart() {
   const W = chart.width, H = chart.height, dpr = window.devicePixelRatio || 1;
   cctx.clearRect(0, 0, W, H);
   if (!metrics.some(Boolean)) return;
-  const padL = 34 * dpr, padB = 18 * dpr, padT = 8 * dpr, dur = frames[frames.length - 1].t;
-  const X = (t) => padL + (W - padL - 8 * dpr) * (t / dur), Y = (a) => padT + (H - padT - padB) * (1 - a / 180);
+  const cfg = frontal()
+    ? { min: -30, max: 30, ticks: [-30, -15, 0, 15, 30], unit: '', series: [['Becken °', 'pelvis'], ['Hüftversch. %', 'shift'], ['Knie L °', 'valgL'], ['Knie R °', 'valgR']] }
+    : { min: 0, max: 180, ticks: [0, 45, 90, 135, 180], unit: '°', series: [['Knie', 'knee'], ['Hüfte', 'hip'], ['Rumpf', 'trunk']] };
+  const padL = 34 * dpr, padB = 18 * dpr, padT = 8 * dpr, t0 = frames[0].t, dur = Math.max(0.1, frames[frames.length - 1].t - t0);
+  const X = (t) => padL + (W - padL - 8 * dpr) * ((t - t0) / dur);
+  const Y = (a) => padT + (H - padT - padB) * (1 - (Math.max(cfg.min, Math.min(cfg.max, a)) - cfg.min) / (cfg.max - cfg.min));
   cctx.font = `${10 * dpr}px -apple-system, sans-serif`; cctx.fillStyle = '#8b95a3'; cctx.strokeStyle = '#2a313b'; cctx.lineWidth = 1;
-  for (const a of [0, 45, 90, 135, 180]) { cctx.beginPath(); cctx.moveTo(padL, Y(a)); cctx.lineTo(W, Y(a)); cctx.stroke(); cctx.fillText(a + '°', 4 * dpr, Y(a) + 3 * dpr); }
-  for (let t = 0; t <= dur; t += 5) cctx.fillText(t + ' s', X(t) - 6 * dpr, H - 4 * dpr);
-  for (const key of ['knee', 'hip', 'trunk']) {
+  for (const a of cfg.ticks) { cctx.beginPath(); cctx.moveTo(padL, Y(a)); cctx.lineTo(W, Y(a)); cctx.stroke(); cctx.fillText(a + cfg.unit, 4 * dpr, Y(a) + 3 * dpr); }
+  const stepT = Math.max(1, Math.round(dur / 6));
+  for (let t = Math.ceil(t0); t <= t0 + dur; t += stepT) cctx.fillText(t + ' s', X(t) - 6 * dpr, H - 4 * dpr);
+  for (const [, key] of cfg.series) {
     cctx.strokeStyle = COLORS[key]; cctx.lineWidth = 1.6 * dpr; cctx.beginPath();
     let pen = false;
     metrics.forEach((m, i) => {
@@ -701,63 +789,113 @@ function drawChart() {
     });
     cctx.stroke();
   }
-  // Korrigierte Bilder markieren
   cctx.fillStyle = COLORS.edit;
   const keyed = new Set(Object.values(edits).flat().map((e) => e.i));
   for (const i of keyed) { const x = X(frames[i].t); cctx.beginPath(); cctx.moveTo(x, H - padB); cctx.lineTo(x - 4 * dpr, H - padB + 6 * dpr); cctx.lineTo(x + 4 * dpr, H - padB + 6 * dpr); cctx.fill(); }
-  const legend = [['Knie', 'knee'], ['Hüfte', 'hip'], ['Rumpf', 'trunk']];
-  legend.forEach(([n, k], j) => { cctx.fillStyle = COLORS[k]; cctx.fillText(n, W - (150 - j * 50) * dpr, padT + 10 * dpr); });
+  let lx = W - 8 * dpr;
+  for (let j = cfg.series.length - 1; j >= 0; j--) {
+    const [n, k] = cfg.series[j]; lx -= cctx.measureText(n).width + 12 * dpr;
+    cctx.fillStyle = COLORS[k]; cctx.fillText(n, lx, padT + 10 * dpr);
+  }
   cctx.strokeStyle = '#fff'; cctx.lineWidth = 1 * dpr;
   const cx = X(video.currentTime); cctx.beginPath(); cctx.moveTo(cx, padT); cctx.lineTo(cx, H - padB); cctx.stroke();
 }
 chart.addEventListener('click', async (e) => {
-  if (!frames.length || analyzing) return;
+  if (!frames.length || analyzing || exporting) return;
   const r = chart.getBoundingClientRect();
-  const padL = 34, frac = (e.clientX - r.left - padL) / (r.width - padL - 8);
-  video.pause(); await seekTo(Math.max(0, Math.min(1, frac)) * video.duration); render();
+  const padL = 34, frac = Math.max(0, Math.min(1, (e.clientX - r.left - padL) / (r.width - padL - 8)));
+  const t0 = frames[0].t, t1 = frames[frames.length - 1].t;
+  video.pause(); await seekTo(t0 + frac * (t1 - t0)); render();
 });
 
 // ---------- Player ----------
 let seeking = false;
-$('play').addEventListener('click', () => { if (editMode) setEdit(false); video.paused ? video.play() : video.pause(); });
+$('play').addEventListener('click', async () => {
+  if (editMode) setEdit(false);
+  if (video.paused) {
+    if (video.currentTime < trimA || video.currentTime >= trimB - 0.03) await seekTo(trimA);
+    video.play();
+  } else video.pause();
+});
 video.addEventListener('play', () => { $('play').textContent = '❚❚'; loop(); });
 video.addEventListener('pause', () => { $('play').textContent = '▶︎'; render(); });
 video.addEventListener('seeked', () => { if (!analyzing) render(); });
-function loop() { if (video.paused || analyzing) return; render(); requestAnimationFrame(loop); }
+function loop() {
+  if (video.paused || analyzing) return;
+  if (!exporting && trimB > trimA && video.currentTime >= trimB) video.currentTime = trimA; // Ausschnitt in Schleife
+  render(); requestAnimationFrame(loop);
+}
 $('seek').addEventListener('input', (e) => { seeking = true; video.pause(); video.currentTime = e.target.value / 1000 * video.duration; });
 $('seek').addEventListener('change', () => { seeking = false; });
-// Bildweise springen (praktisch beim Korrigieren)
 const step = async (d) => { if (!vw || analyzing) return; video.pause(); await seekTo(Math.max(0, Math.min(video.duration - 0.01, video.currentTime + d / rate))); render(); };
 $('prev').addEventListener('click', () => step(-1));
 $('next').addEventListener('click', () => step(1));
 
+// ---------- Clip exportieren (Ausschnitt mit Overlay) ----------
+$('export').addEventListener('click', exportClip);
+async function exportClip() {
+  if (!vw || analyzing || exporting) return;
+  if (!view.captureStream || !window.MediaRecorder) { setStatus('Video-Export wird von diesem Browser nicht unterstützt.'); return; }
+  const mime = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find((t) => MediaRecorder.isTypeSupported(t));
+  const stream = view.captureStream(30);
+  const rec = new MediaRecorder(stream, mime ? { mimeType: mime, videoBitsPerSecond: 8e6 } : undefined);
+  const chunks = [];
+  rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+  exporting = true; setEdit(false); disableAll();
+  setStatus(`Exportiere Clip (${(trimB - trimA).toFixed(1)} s, läuft in Echtzeit) …`);
+  await seekTo(trimA); render();
+  rec.start(250);
+  try { await video.play(); } catch (_) { /* ignorieren */ }
+  await new Promise((res) => {
+    const tick = () => {
+      if (video.currentTime >= trimB - 0.02 || video.ended || video.paused) return res();
+      render(); $('bar').style.width = ((video.currentTime - trimA) / (trimB - trimA) * 100) + '%';
+      requestAnimationFrame(tick);
+    };
+    tick();
+  });
+  video.pause(); render();
+  rec.stop(); await once(rec, 'stop');
+  const blob = new Blob(chunks, { type: rec.mimeType || mime || 'video/webm' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `${fileName}_clip.${blob.type.includes('mp4') ? 'mp4' : 'webm'}`; a.click();
+  exporting = false; enable();
+  setStatus(`Clip exportiert (${(blob.size / 1e6).toFixed(1)} MB).`);
+}
+
 // ---------- CSV ----------
 $('csv').addEventListener('click', () => {
-  const keys = [...JOINTS, ...BARPTS];
-  const head = ['frame', 'time_s', 'mode', 'side', 'knee_deg', 'hip_deg', 'trunk_deg', 'shank_deg', 'depth_rel_thigh', 'bar_center_x_px', 'bar_center_y_px',
-    `bar_offset_${barUnit() === 'cm' ? 'cm' : 'pct_shank'}`, 'corrected', ...keys.flatMap((k) => [`${k}_x_px`, `${k}_y_px`])];
+  const keys = allKeys();
+  const mcols = frontal() ? ['pelvis_deg', 'shoulder_tilt_deg', 'hip_shift_pct_stance', 'knee_L_deg_inward', 'knee_R_deg_inward', 'depth_drop_pct']
+    : ['knee_deg', 'hip_deg', 'trunk_deg', 'shank_deg', 'depth_rel_thigh', 'bar_offset_pct_shank'];
+  const head = ['frame', 'time_s', 'view', 'mode', ...mcols, 'corrected', ...keys.flatMap((k) => [`${k}_x_px`, `${k}_y_px`])];
   const rows = [head.join(',')];
+  const n1 = (v, d = 1) => (v == null || Number.isNaN(v) ? '' : v.toFixed(d));
   frames.forEach((f, i) => {
     const m = metrics[i];
-    const r = [i, f.t.toFixed(3), manualMode ? 'manuell' : 'ki', manualMode ? '' : side];
-    if (m) r.push(m.knee.toFixed(1), m.hip.toFixed(1), m.trunk.toFixed(1), m.shank.toFixed(1), m.depth.toFixed(3)); else r.push('', '', '', '', '');
-    r.push(m && m.barC ? m.barC.x.toFixed(1) : '', m && m.barC ? m.barC.y.toFixed(1) : '', m && m.barOffset != null ? m.barOffset.toFixed(2) : '');
+    const r = [i, f.t.toFixed(3), camView(), manualMode ? 'manuell' : 'ki'];
+    if (frontal()) r.push(...(m ? [n1(m.pelvis), n1(m.shTilt), n1(m.shift), n1(m.valgL), n1(m.valgR), n1(m.drop * 100)] : Array(6).fill('')));
+    else r.push(...(m ? [n1(m.knee), n1(m.hip), n1(m.trunk), n1(m.shank), n1(m.depth, 3), n1(m.barOffset)] : Array(6).fill('')));
     r.push(Object.values(edits).some((ks) => ks.some((e) => e.i === i)) ? 1 : 0);
     keys.forEach((k) => { const p = px(pos(i, k)); r.push(p ? p.x.toFixed(1) : '', p ? p.y.toFixed(1) : ''); });
     rows.push(r.join(','));
   });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([rows.join('\n')], { type: 'text/csv' }));
-  a.download = `${fileName}_analyse.csv`; a.click();
+  a.download = `${fileName}_${camView()}_analyse.csv`; a.click();
 });
 
 // ---------- Hilfen ----------
-const BUTTONS = ['analyze', 'manual', 'play', 'seek', 'file', 'prev', 'next', 'edit'];
+const BUTTONS = ['analyze', 'manual', 'play', 'seek', 'file', 'prev', 'next', 'edit', 'trimIn', 'trimOut', 'trimReset', 'export', 'camView', 'exercise'];
 function disableAll() { [...BUTTONS, 'csv', 'retrack', 'clearEdit'].forEach((id) => ($(id).disabled = true)); }
 function enable() {
   BUTTONS.forEach((id) => ($(id).disabled = false));
   $('edit').disabled = !frames.length;
+  $('csv').disabled = !frames.length;
   updateEditInfo();
 }
 function setStatus(t) { $('status').textContent = t; }
 function setHint(t) { $('hint').textContent = t; }
+
+applyView();

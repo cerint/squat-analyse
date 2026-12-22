@@ -15,6 +15,19 @@
         Video wählen
         <input id="file" type="file" accept="video/*" hidden>
       </label>
+      <label>Ansicht
+        <select id="camView">
+          <option value="side" selected>Seite</option>
+          <option value="front">Front (von vorn)</option>
+          <option value="back">Hinten (von hinten)</option>
+        </select>
+      </label>
+      <label>Übung
+        <select id="exercise">
+          <option value="bar" selected>Kniebeuge mit Stange</option>
+          <option value="air">Air Squat (ohne Stange)</option>
+        </select>
+      </label>
       <label>Modell
         <select id="model">
           <option value="lite">Lite (schnell)</option>
@@ -30,6 +43,7 @@
       </label>
       <button id="analyze" class="btn" disabled>Analysieren</button>
       <button id="csv" class="btn" disabled>CSV exportieren</button>
+      <button id="export" class="btn" disabled title="Spielt den Ausschnitt ab und speichert ihn mit allen Linien und Winkeln als Video">Clip exportieren</button>
     </div>
   </header>
 
@@ -37,20 +51,27 @@
     <section class="stage">
       <video id="video" playsinline muted preload="auto"></video>
       <canvas id="view"></canvas>
-      <div id="hint" class="hint">Wähle ein Video (Seitenansicht). Alles wird lokal auf deinem Gerät berechnet.</div>
+      <div id="hint" class="hint">Wähle ein Video. Alles wird lokal auf deinem Gerät berechnet.</div>
       <div class="player">
         <button id="prev" class="btn small-btn" disabled title="Ein Bild zurück">‹</button>
         <button id="play" class="btn" disabled>▶︎</button>
         <button id="next" class="btn small-btn" disabled title="Ein Bild vor">›</button>
         <input id="seek" type="range" min="0" max="1000" value="0" disabled>
         <span id="time">0.00 s</span>
-        <label class="small">Seite
+        <label class="small" id="sideWrap">Seite
           <select id="side">
             <option value="auto" selected>auto</option>
             <option value="left">links</option>
             <option value="right">rechts</option>
           </select>
         </label>
+      </div>
+      <div class="tools">
+        <span class="small">Zuschnitt:</span>
+        <button id="trimIn" class="btn small-btn" disabled title="Aktuelle Stelle als Anfang setzen">[ Start hier</button>
+        <button id="trimOut" class="btn small-btn" disabled title="Aktuelle Stelle als Ende setzen">Ende hier ]</button>
+        <button id="trimReset" class="btn small-btn" disabled>Ganzes Video</button>
+        <span id="trimInfo" class="small"></span>
       </div>
       <div class="tools">
         <button id="edit" class="btn" disabled>✋ Punkte bearbeiten</button>
@@ -65,23 +86,10 @@
       <div id="status" class="status">Bereit.</div>
       <div class="progress"><div id="bar"></div></div>
       <h2>Aktuelles Bild</h2>
-      <table id="now">
-        <tr><td>Kniewinkel</td><td id="vKnee">–</td></tr>
-        <tr><td>Hüftwinkel</td><td id="vHip">–</td></tr>
-        <tr><td>Rumpfneigung</td><td id="vTrunk">–</td></tr>
-        <tr><td>Schienbeinneigung</td><td id="vShank">–</td></tr>
-        <tr><td>Tiefe</td><td id="vDepth">–</td></tr>
-        <tr><td>Stange ↔ Mittelfuß</td><td id="vBar">–</td></tr>
-      </table>
+      <table id="now"></table>
       <h2>Wiederholungen</h2>
       <div id="reps" class="reps">Noch keine Analyse.</div>
-      <p class="legend">
-        Kniewinkel und Hüftwinkel: Innenwinkel, 180° = gestreckt.<br>
-        Rumpf- und Schienbeinneigung: gegen die Bildsenkrechte.<br>
-        Stange: vor der Analyse antippen: 1. Mitte der Hantelscheibe, 2. Rand der Scheibe (für cm, Ø 45 cm angenommen), 3. Ende der Stange (Hülse). Mit Stangenende wird der Stangen-Schwerpunkt (pink) auf der Körpermitte geschätzt. + = vor dem Mittelfuß. Ohne Randtipp in % der Unterschenkellänge (US).<br>
-        Kamera möglichst auf Hüfthöhe und senkrecht zur Seite stellen.<br>
-        Korrigieren: „Punkte bearbeiten“, dann Punkte an ihrem Namen ziehen. Ohne KI: „Manuell setzen“, Punkte platzieren, „Ab hier verfolgen“.
-      </p>
+      <p class="legend" id="legend"></p>
     </aside>
   </main>
 
