@@ -116,3 +116,19 @@ a.btn { text-decoration:none; }
 @media (min-width: 601px) and (max-width: 1000px) {
   .tabs { flex-wrap:wrap; }
 }
+
+/* ---------- Auswahlfelder: eigener Pfeil mit Abstand, einheitliche Höhe ---------- */
+select, input[type=text] { height:40px; line-height:1.2; padding-top:0; padding-bottom:0; vertical-align:middle; }
+select {
+  -webkit-appearance:none; appearance:none;
+  padding-left:16px; padding-right:40px;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%23b3a36d' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat:no-repeat; background-position:right 16px center; background-size:12px 8px;
+  cursor:pointer;
+}
+select:hover { border-color:var(--accent); }
+select:disabled { opacity:.4; cursor:default; }
+input[type=text] { padding-left:16px; padding-right:16px; }
+label.field { line-height:40px; gap:8px; }
+.btn { min-height:40px; height:40px; padding-top:0; padding-bottom:0; }
+.tools .btn, .player .btn { height:auto; min-height:36px; }
