@@ -118,7 +118,7 @@ function applyView() {
   document.querySelectorAll('#tabs .tab').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
   buildPanel();
   $('legend').innerHTML = mode === 'gait'
-    ? 'Beckenneigung: Hüftlinie gegen die Waagerechte (beim Gehen sinkt normal die Seite des Schwungbeins etwas ab). Rumpf: seitliche Neigung Schultermitte gegen Hüftmitte. Knie: Abweichung von der Linie Hüfte–Sprunggelenk (nach innen = Valgus). Spurbreite: Abstand der Sprunggelenke in % der Hüftbreite. Ein Schritt wird gezählt, wenn der vordere Fuß wechselt.<br>Kamera fest auf Hüfthöhe, Person läuft gerade auf die Kamera zu (Front) oder von ihr weg (Hinten). Am besten „30 Bilder/s“.<br>Manuelles Verfolgen klappt beim Gehen schlecht, weil die Person im Bild größer bzw. kleiner wird. Lieber KI-Analyse und einzelne Punkte korrigieren.'
+    ? 'Beckenneigung: Hüftlinie gegen die Waagerechte (beim Gehen sinkt normal die Seite des Schwungbeins etwas ab). Rumpf: seitliche Neigung Schultermitte gegen Hüftmitte. Becken und Rumpf werden relativ zum Mittelwert des Clips angezeigt, damit eine leicht schiefe Kamera nicht stört. Knie: Abweichung von der Linie Hüfte–Sprunggelenk (nach innen = Valgus). Spurbreite: Abstand der Sprunggelenke in % der Hüftbreite. Ein Schritt wird gezählt, wenn der vordere Fuß wechselt; danach folgt die Standphase dieses Beins. Knie-Werte pro Schritt gelten für das Standbein, in der Schwungphase ist der Frontalwinkel durch die Kniebeugung verfälscht.<br>Kamera fest auf Hüfthöhe, Person läuft gerade auf die Kamera zu (Front) oder von ihr weg (Hinten). Am besten „30 Bilder/s“.<br>Manuelles Verfolgen klappt beim Gehen schlecht, weil die Person im Bild größer bzw. kleiner wird. Lieber KI-Analyse und einzelne Punkte korrigieren.'
     : frontal()
     ? 'Beckenneigung: Hüftlinie gegen die Waagerechte. Hüftverschiebung: Hüftmitte gegenüber der Mitte zwischen den Füßen, in % der Standbreite. Knie: Abweichung von der Linie Hüfte–Sprunggelenk (nach innen = Valgus). L/R = linke/rechte Körperseite der Person.<br>Kamera auf Hüfthöhe, gerade von vorn bzw. hinten.<br>Korrigieren: „Punkte bearbeiten“. Ohne KI: „Manuell setzen“, dann „Ab hier verfolgen“.'
     : 'Kniewinkel und Hüftwinkel: Innenwinkel, 180° = gestreckt. Rumpf- und Schienbeinneigung: gegen die Bildsenkrechte.<br>'
@@ -539,6 +539,15 @@ function frontalMetrics() {
   });
   const stand = Math.max(...out.filter(Boolean).map((m) => m.height), 1);
   out.forEach((m) => { if (m) { m.drop = Math.max(0, 1 - m.height / stand); m.signal = m.drop * 100; } });
+  if (mode === 'gait') {
+    // Gang: Neigungen relativ zum Mittelwert (Median) des Clips. Gleicht eine schief stehende Kamera aus;
+    // übrig bleibt das Absinken/Neigen während der Schritte.
+    const ok = out.filter(Boolean);
+    for (const key of ['pelvis', 'shTilt', 'trunk']) {
+      const v = ok.map((m) => m[key]).sort((a, b) => a - b), med = v.length ? v[Math.floor(v.length / 2)] : 0;
+      ok.forEach((m) => { m[key] -= med; });
+    }
+  }
   return out;
 }
 
@@ -649,12 +658,17 @@ function findSteps() {
     else if (s && s === sign && Math.abs(m.ankDiff) > Math.abs(metrics[peak].ankDiff)) peak = i;
   });
   if (peak >= 0 && sign) ev.push(peak);
-  // Fenster je Schritt: von der Mitte zum vorherigen bis zur Mitte zum nächsten Schritt
-  reps = ev.map((b, k) => ({ bottom: b, start: k ? Math.round((ev[k - 1] + b) / 2) : Math.max(0, b - rate / 2),
-    end: k < ev.length - 1 ? Math.round((b + ev[k + 1]) / 2) : Math.min(metrics.length - 1, b + rate / 2) }));
+  // Schritte direkt am Clip-Rand sind meist abgeschnitten
+  while (ev.length && ev[ev.length - 1] >= metrics.length - 2) ev.pop();
+  while (ev.length && ev[0] <= 1) ev.shift();
+  // Standphase des vorderen Fußes: vom Aufsetzen bis zum nächsten Schritt (der andere Fuß setzt auf)
+  reps = ev.map((b, k) => ({ bottom: b, start: b, end: k < ev.length - 1 ? ev[k + 1] : Math.min(metrics.length - 1, b + Math.round(rate * 0.6)) }));
   if (!reps.length) { box.textContent = frames.length ? 'Keine Schritte erkannt.' : 'Noch keine Analyse.'; return; }
   const all = metrics.filter(Boolean);
   const maxDir = (key, dir) => Math.max(0, ...all.map((x) => x[key] * dir));
+  // Knie nur in der eigenen Standphase werten (in der Schwungphase verfälscht die Beugung den Frontalwinkel)
+  const stance = reps.map((r) => ({ left: leadLeft(metrics[r.bottom].ankDiff), span: metrics.slice(r.start, r.end + 1).filter(Boolean) }));
+  const kneeMax = (left) => Math.max(0, ...stance.filter((x) => x.left === left).flatMap((x) => x.span.map((m) => (left ? m.valgL : m.valgR))));
   const avg = (key) => all.reduce((a, x) => a + x[key], 0) / all.length;
   const dur = frames[ev[ev.length - 1]].t - frames[ev[0]].t;
   const cad = ev.length > 1 && dur > 0 ? `${((ev.length - 1) / dur * 60).toFixed(0)} Schritte/min` : '–';
@@ -664,15 +678,14 @@ function findSteps() {
   sum.textContent = `${ev.length} Schritte · Kadenz ${cad} · Spurbreite Ø ${avg('width').toFixed(0)} % Hüftbreite · `
     + `Becken max. links tiefer ${maxDir('pelvis', 1).toFixed(0)}° / rechts tiefer ${maxDir('pelvis', -1).toFixed(0)}° · `
     + `Rumpf max. links ${maxDir('trunk', 1).toFixed(0)}° / rechts ${maxDir('trunk', -1).toFixed(0)}° · `
-    + `Knie innen max. L ${maxDir('valgL', 1).toFixed(0)}° / R ${maxDir('valgR', 1).toFixed(0)}°`;
+    + `Knie innen (Standphase) max. L ${kneeMax(true).toFixed(0)}° / R ${kneeMax(false).toFixed(0)}°`;
   box.appendChild(sum);
   reps.forEach((r, k) => {
-    const span = metrics.slice(r.start, r.end + 1).filter(Boolean);
-    const left = leadLeft(metrics[r.bottom].ankDiff);
+    const { span, left } = stance[k];
     const pel = span.reduce((a, x) => (Math.abs(x.pelvis) > Math.abs(a) ? x.pelvis : a), 0);
     const kn = Math.max(...span.map((x) => (left ? x.valgL : x.valgR)));
     const d = document.createElement('div');
-    d.textContent = `#${k + 1} @ ${frames[r.bottom].t.toFixed(2)} s · Fuß ${left ? 'links' : 'rechts'} vorn · Becken max. ${sidedTilt(pel)} · Knie ${left ? 'L' : 'R'} ${valgTxt(kn)}`;
+    d.textContent = `#${k + 1} @ ${frames[r.bottom].t.toFixed(2)} s · Standbein ${left ? 'links' : 'rechts'} · Becken max. ${sidedTilt(pel)} · Knie ${left ? 'L' : 'R'} ${valgTxt(kn)}`;
     d.addEventListener('click', async () => { video.pause(); await seekTo(frames[r.bottom].t); render(); });
     box.appendChild(d);
   });
