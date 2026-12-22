@@ -22,6 +22,7 @@
       <button class="tab active" data-mode="squat">Kniebeuge</button>
       <button class="tab" data-mode="deadlift">Kreuzheben</button>
       <button class="tab" data-mode="gait">Ganganalyse</button>
+      <button class="tab" data-mode="jump">Sprung</button>
     </nav>
     <div class="controls">
       <label class="btn primary">
@@ -56,11 +57,20 @@
           <option value="exact">Genau (Bild für Bild)</option>
         </select>
       </label>
+      <label id="slowWrap" title="Zeitlupen-Videos, die verlangsamt abgespielt werden: Faktor wählen, damit die Zeiten stimmen">Zeitlupe
+        <select id="slow">
+          <option value="1" selected>keine / echte Zeit</option>
+          <option value="4">4× (120 als 30 Bilder/s)</option>
+          <option value="8">8× (240 als 30 Bilder/s)</option>
+        </select>
+      </label>
       <label id="beltWrap">Laufband
         <input id="belt" type="text" inputmode="decimal" placeholder="km/h" size="5">
       </label>
       <label>Analyse-Rate
         <select id="rate">
+          <option value="120">120 Bilder/s (Zeitlupe)</option>
+          <option value="60">60 Bilder/s</option>
           <option value="30" selected>30 Bilder/s</option>
           <option value="15">15 Bilder/s</option>
         </select>

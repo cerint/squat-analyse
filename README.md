@@ -37,3 +37,4 @@ Oder per CLI im Ordner: `npx vercel deploy`.
 - Bericht (PDF): öffnet eine Druckansicht mit Kennzahlen, Standbildern und Verlauf.
 - Aufnehmen: Kamera mit Hilfslinien (Hüfthöhe, Mittellinie, Laufweg) und Neigungsanzeige.
 - Ganganalyse: Schrittzeit L/R, Symmetrie-Abweichung, auf dem Laufband Schrittlänge aus Bandgeschwindigkeit × Schrittzeit.
+- Sprung: Sprunghöhe aus der Flugzeit (g·t²/8), Bodenkontaktzeit und RSI (Drop Jump, Hops), Kniewinkel (Seite), Knie nach innen und Landungs-Asymmetrie (Front/Hinten), LSI bei einbeinigen Sprüngen. Zeitlupen-Faktor für verlangsamt gespeicherte Videos.

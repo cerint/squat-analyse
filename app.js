@@ -92,7 +92,8 @@ async function loadVideo(blob, name) {
 }
 
 function startHint() {
-  const cut = (mode === 'gait' ? 'Kamera fest auf Hüfthöhe, Person läuft gerade auf sie zu oder von ihr weg. ' : '')
+  const cut = (mode === 'gait' ? 'Kamera fest auf Hüfthöhe, Person läuft gerade auf sie zu oder von ihr weg. '
+    : mode === 'jump' ? 'Kamera fest (Stativ), Füße und Boden immer im Bild. Bei Zeitlupe oben den Faktor einstellen. ' : '')
     + 'Optional zuerst zuschneiden („Start hier“ / „Ende hier“). ';
   setHint(barTaps()
     ? cut + 'Für den Stangenweg auf die Mitte des Stangenendes tippen. Dann „Analysieren“ (KI) oder „Manuell setzen“.'
@@ -120,11 +121,17 @@ function applyView() {
   $('sideWrap').style.display = frontal() ? 'none' : '';
   $('exerciseWrap').style.display = mode === 'squat' ? '' : 'none';
   $('beltWrap').style.display = mode === 'gait' ? '' : 'none';
+  $('slowWrap').style.display = mode === 'jump' ? '' : 'none';
   $('camView').querySelector('option[value="side"]').disabled = mode === 'gait';
-  $('repsTitle').textContent = mode === 'gait' ? 'Schritte' : 'Wiederholungen';
+  $('repsTitle').textContent = mode === 'gait' ? 'Schritte' : mode === 'jump' ? 'Sprünge' : 'Wiederholungen';
   document.querySelectorAll('#tabs .tab').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
   buildPanel();
-  $('legend').innerHTML = mode === 'gait'
+  $('legend').innerHTML = mode === 'jump'
+    ? 'Sprunghöhe aus der Flugzeit: h = g·t²/8 (Flug vom Abheben bis zum Aufsetzen der Füße). Bodenkontaktzeit: vom Aufsetzen bis zum erneuten Abheben, z. B. beim Drop Jump oder bei Hops; RSI = Sprunghöhe (m) / Kontaktzeit (s). '
+      + (frontal() ? 'Knie nach innen: Abweichung von der Linie Hüfte–Sprunggelenk (Valgus), max. in den 0,4 s nach der Landung bzw. beim Ausholen. Asymmetrie: Unterschied links/rechts; bei einbeinigen Sprüngen LSI = schwächere/stärkere Seite × 100 % (≥ 90 % gilt meist als symmetrisch). Landung: welcher Fuß zuerst aufsetzt.'
+        : 'Kniewinkel: Innenwinkel (180° = gestreckt), tiefster Wert beim Ausholen und nach der Landung. Für Knie nach innen und links/rechts von vorn oder hinten filmen.')
+      + '<br>Genauigkeit der Sprunghöhe: mit 30 Bildern/s etwa ±5 cm, mit 120 Bildern/s (Zeitlupe) etwa ±1–2 cm. iPad: Kamera-App → Zeitlupe (120 Bilder/s), Video hier laden. Wird es verlangsamt abgespielt, „Zeitlupe 4×“ wählen.'
+    : mode === 'gait'
     ? 'Beckenneigung: Hüftlinie gegen die Waagerechte (beim Gehen sinkt normal die Seite des Schwungbeins etwas ab). Rumpf: seitliche Neigung Schultermitte gegen Hüftmitte. Becken und Rumpf werden relativ zum Mittelwert des Clips angezeigt, damit eine leicht schiefe Kamera nicht stört. Knie: Abweichung von der Linie Hüfte–Sprunggelenk (nach innen = Valgus). Spurbreite: Abstand der Sprunggelenke in % der Hüftbreite. Schrittzeit: vom Aufsetzen des einen bis zum Aufsetzen des anderen Fußes (Aufsetzen ≈ größter Abstand der Füße). Symmetrie-Abweichung: Unterschied links/rechts in % des Mittelwerts, unter etwa 5–10 % gilt als symmetrisch. Schrittlänge nur auf dem Laufband: Bandgeschwindigkeit × Schrittzeit (berechnet, nicht gemessen). Ein Schritt wird gezählt, wenn der vordere Fuß wechselt; danach folgt die Standphase dieses Beins. Knie-Werte pro Schritt gelten für das Standbein, in der Schwungphase ist der Frontalwinkel durch die Kniebeugung verfälscht.<br>Kamera fest auf Hüfthöhe, Person läuft gerade auf die Kamera zu (Front) oder von ihr weg (Hinten). Am besten „30 Bilder/s“.<br>Manuelles Verfolgen klappt beim Gehen schlecht, weil die Person im Bild größer bzw. kleiner wird. Lieber KI-Analyse und einzelne Punkte korrigieren.'
     : frontal()
     ? 'Beckenneigung: Hüftlinie gegen die Waagerechte. Hüftverschiebung: Hüftmitte gegenüber der Mitte zwischen den Füßen, in % der Standbreite. Knie: Abweichung von der Linie Hüfte–Sprunggelenk (nach innen = Valgus). L/R = linke/rechte Körperseite der Person.<br>Kamera auf Hüfthöhe, gerade von vorn bzw. hinten.<br>Korrigieren: „Punkte bearbeiten“. Ohne KI: „Manuell setzen“, dann „Ab hier verfolgen“.'
@@ -144,11 +151,13 @@ document.querySelectorAll('#tabs .tab').forEach((b) => b.addEventListener('click
   mode = b.dataset.mode;
   if (mode === 'gait' && camView() === 'side') $('camView').value = 'front';
   if (mode === 'gait' && +$('rate').value < 30) $('rate').value = '30';
+  if (mode === 'jump' && +$('rate').value < 60) $('rate').value = '60';
   if (manualMode && wasFrontal !== frontal()) { resetAnalysis(); setStatus('Ansicht geändert: bitte Punkte neu setzen.'); }
   else if (frames.length) { if (wasFrontal !== frontal()) { edits = {}; buildBase(); } recompute(); }
   if (!barTaps()) barSeed = null;
   applyView(); if (vw && !frames.length) startHint(); render();
 }));
+$('slow').addEventListener('change', () => { if (frames.length) { recompute(); render(); } });
 $('belt').addEventListener('change', () => { if (frames.length && mode === 'gait') { recompute(); render(); } });
 $('exercise').addEventListener('change', () => {
   if (!barTaps()) barSeed = null;
@@ -643,7 +652,12 @@ const leadLeft = (d) => (camView() === 'back' ? d < 0 : d > 0);
 const leadTxt = (m) => (Math.abs(m.ankDiff) < 0.03 ? 'Füße nebeneinander' : leadLeft(m.ankDiff) ? 'links' : 'rechts');
 const depthTxt = (d) => (d > 0.05 ? 'Hüfte unter Knie' : d < -0.05 ? 'über Parallel' : 'etwa parallel');
 
+const phaseTxt = (m) => (m.air == null ? '–' : m.air ? 'Flug' : 'Boden');
 function panelRows() {
+  if (mode === 'jump') return frontal() ? [
+    ['Knie links', (m) => valgTxt(m.valgL)], ['Knie rechts', (m) => valgTxt(m.valgR)],
+    ['Beckenneigung', (m) => sidedTilt(m.pelvis)], ['Phase', phaseTxt],
+  ] : [['Kniewinkel', (m) => deg(m.knee)], ['Hüftwinkel', (m) => deg(m.hip)], ['Rumpfneigung', (m) => deg(m.trunk)], ['Phase', phaseTxt]];
   if (mode === 'gait') return [
     ['Beckenneigung', (m) => sidedTilt(m.pelvis)], ['Rumpf seitlich', (m) => leanTxt(m.trunk)],
     ['Knie links', (m) => valgTxt(m.valgL)], ['Knie rechts', (m) => valgTxt(m.valgR)],
@@ -676,6 +690,7 @@ let reps = [];
 function findReps() {
   reps = []; gait = { text: '' };
   if (mode === 'gait') return findSteps();
+  if (mode === 'jump') return findJumps();
   const [START, END, MIN] = frontal() ? [15, 8, 20] : mode === 'deadlift' ? [50, 30, 60] : [40, 25, 60];
   let state = 'top', start = 0, maxI = -1;
   metrics.forEach((m, i) => {
@@ -786,6 +801,125 @@ function gaitTiming(ev) {
     out.text += ` · Schrittlänge (berechnet aus ${kmh} km/h × Schrittzeit) L ${(out.lenL * 100).toFixed(0)} cm / R ${(out.lenR * 100).toFixed(0)} cm`;
   }
   return out;
+}
+
+// ---------- Sprünge ----------
+// Boden = tiefster Fußpunkt im Clip (Kamera muss fest stehen). In der Luft = tiefster Fuß deutlich über dem Boden.
+// Zeiten werden zwischen den Bildern interpoliert und mit der Fußgeschwindigkeit auf den Bodenkontakt zurückgerechnet.
+const G = 9.81;
+function footY(i) {
+  const f = frames[i];
+  if (f.lm) { const y = (k) => f.lm[k][1] * vh; return { L: Math.max(y(29), y(31)), R: Math.max(y(30), y(32)) }; }
+  const p = (k) => { const q = pos(i, k); return q ? q.y * vh : null; };
+  if (frontal()) return { L: p('toeL'), R: p('toeR') };
+  const v = Math.max(p('heel') ?? -1, p('toe') ?? -1); return { L: v, R: v };
+}
+const pct = (a, q) => { const v = a.filter((x) => x != null && Number.isFinite(x)).sort((x, y) => x - y); return v.length ? v[Math.min(v.length - 1, Math.floor(q * v.length))] : null; };
+function findJumps() {
+  const box = $('reps'), n = frames.length;
+  if (!n) return;
+  if (frontal() && !plausible) { box.textContent = 'Das Video sieht nicht nach Front- oder Rückansicht aus. Bitte Ansicht prüfen.'; return; }
+  const slow = +$('slow').value || 1;
+  const real = (i) => frames[i].t / slow;                // echte Sekunden
+  const fy = frames.map((_, i) => footY(i));
+  const low = fy.map((f) => (f.L == null || f.R == null ? null : Math.max(f.L, f.R)));
+  const legs = frames.map((f) => (f.lm ? (Math.hypot(f.lm[23][0] * vw - f.lm[27][0] * vw, f.lm[23][1] * vh - f.lm[27][1] * vh)
+    + Math.hypot(f.lm[24][0] * vw - f.lm[28][0] * vw, f.lm[24][1] * vh - f.lm[28][1] * vh)) / 2 : null));
+  const leg = pct(legs, 0.5) || vh * 0.4;
+  const ground = pct(low, 0.98);
+  if (ground == null) { box.textContent = 'Füße nicht erkannt.'; return; }
+  const thr = 0.035 * leg;
+  const air = low.map((y) => y != null && y < ground - thr);
+  metrics.forEach((m, i) => { if (m) m.air = air[i]; });
+  // Übergang mit Interpolation + Rückrechnung auf Bodenkontakt (Fuß braucht thr/v, um die Schwelle zu erreichen)
+  const cross = (a, b, ys) => {
+    const ya = ys[a], yb = ys[b], lv = ground - thr;
+    const u = Math.abs(yb - ya) > 1e-6 ? Math.min(1, Math.max(0, (ya - lv) / (ya - yb))) : 0.5;
+    const dt = real(b) - real(a), t = real(a) + u * dt;
+    const v = Math.abs(yb - ya) / (dt || 1);
+    return { t, comp: Math.min(dt, v > 0 ? thr / v : dt) };
+  };
+  const segs = []; // Luft-Abschnitte [start, end] (Bildindizes)
+  for (let i = 0; i < n; i++) if (air[i]) { let j = i; while (j + 1 < n && air[j + 1]) j++; segs.push([i, j]); i = j; }
+  const jumps = [];
+  segs.forEach(([a, b], k) => {
+    if (a === 0 || b === n - 1) return;                   // angeschnitten
+    const off = cross(a - 1, a, low), on = cross(b, b + 1, low);
+    const takeoff = off.t - off.comp, landing = on.t + on.comp, flight = landing - takeoff;
+    if (flight < 0.08 || flight > 1.0) return;            // kein Sprung (z. B. Stehen auf der Box)
+    // Absprungbein(e): welche Füße kurz vor dem Abheben am Boden waren
+    const pre = Math.max(0, a - Math.max(1, Math.round(0.05 * slow * rate)));
+    const onL = fy[pre].L > ground - thr * 1.5, onR = fy[pre].R > ground - thr * 1.5;
+    const legSide = onL && onR ? 'beide' : onL ? 'links' : onR ? 'rechts' : 'beide';
+    // Kontaktzeit: wenn davor ein Luft-Abschnitt endete (Drop von der Box oder vorheriger Sprung) und < 1 s
+    let contact = null;
+    if (k > 0) {
+      const [pa, pb] = segs[k - 1];
+      if (pb < n - 1) { const prevOn = cross(pb, pb + 1, low); const c = takeoff - (prevOn.t + prevOn.comp); if (c > 0.05 && c < 1.0) contact = c; }
+    }
+    const h = G * flight * flight / 8;
+    const win = (from, sec) => { const out = []; const fr = Math.round(sec * slow * rate); for (let i = Math.max(0, from); i <= Math.min(n - 1, from + fr); i++) if (metrics[i]) out.push(i); return out; };
+    const landWin = win(b + 1, 0.4), prepWin = win(a - Math.round(0.6 * slow * rate), 0.6).filter((i) => i < a);
+    const j = { a, b, takeoff, landing, flight, h, contact, rsi: contact ? h / contact : null, legSide };
+    if (frontal()) {
+      const mx = (idx, key) => (idx.length ? Math.max(...idx.map((i) => metrics[i][key])) : null);
+      j.valgLandL = mx(landWin, 'valgL'); j.valgLandR = mx(landWin, 'valgR');
+      j.valgPrepL = mx(prepWin, 'valgL'); j.valgPrepR = mx(prepWin, 'valgR');
+      // welcher Fuß setzt zuerst auf (nur beidbeinig)
+      if (legSide === 'beide') {
+        const ys = (side) => fy.map((f) => f[side]);
+        const firstGround = (side) => { const y = ys(side); for (let i = b; i < Math.min(n - 1, b + 3 * slow * rate); i++) if (y[i] < ground - thr && y[i + 1] >= ground - thr) { const c = cross(i, i + 1, y); return c.t + c.comp; } return null; };
+        const tl = firstGround('L'), tr = firstGround('R');
+        if (tl != null && tr != null) j.landDiff = (tl - tr) * 1000; // ms, + = rechts zuerst
+      }
+      j.bottom = landWin.length ? landWin.reduce((best, i) => (Math.max(metrics[i].valgL, metrics[i].valgR) > Math.max(metrics[best].valgL, metrics[best].valgR) ? i : best), landWin[0]) : b + 1;
+    } else {
+      const mn = (idx) => (idx.length ? idx.reduce((best, i) => (metrics[i].knee < metrics[best].knee ? i : best), idx[0]) : null);
+      const li = mn(landWin), pi = mn(prepWin);
+      j.kneeLand = li != null ? metrics[li].knee : null; j.kneePrep = pi != null ? metrics[pi].knee : null;
+      j.hipLand = li != null ? metrics[li].hip : null;
+      j.bottom = li ?? b + 1;
+    }
+    jumps.push(j);
+  });
+  reps = jumps.map((j) => ({ start: j.a, end: j.b, bottom: Math.min(n - 1, j.bottom) }));
+  if (!jumps.length) { box.textContent = 'Kein Sprung erkannt. Stehen Kamera und Füße die ganze Zeit ruhig im Bild?'; return; }
+  box.innerHTML = '';
+  const cm = (h) => `${(h * 100).toFixed(1)} cm`, ms = (t) => `${(t * 1000).toFixed(0)} ms`, f0 = (v) => (v == null ? '–' : `${v.toFixed(0)}°`);
+  const best = jumps.reduce((a, j) => (j.h > a.h ? j : a), jumps[0]);
+  let sum = `${jumps.length} Sprung${jumps.length > 1 ? 'e' : ''} · beste Höhe ${cm(best.h)} (Flugzeit ${ms(best.flight)})`;
+  const ct = jumps.filter((j) => j.contact);
+  if (ct.length) sum += ` · Kontaktzeit Ø ${ms(ct.reduce((a, j) => a + j.contact, 0) / ct.length)} · RSI max. ${Math.max(...ct.map((j) => j.rsi)).toFixed(2)}`;
+  // Asymmetrie einbeinig: Höhe links vs. rechts
+  const sideJ = (s) => jumps.filter((j) => j.legSide === s);
+  const avgH = (a) => a.reduce((x, j) => x + j.h, 0) / a.length;
+  let asym = '';
+  if (sideJ('links').length && sideJ('rechts').length) {
+    const hl = avgH(sideJ('links')), hr = avgH(sideJ('rechts'));
+    asym = `Einbeinig: links Ø ${cm(hl)}, rechts Ø ${cm(hr)} · LSI ${(Math.min(hl, hr) / Math.max(hl, hr) * 100).toFixed(0)} %`;
+    const cl = sideJ('links').filter((j) => j.contact), cr = sideJ('rechts').filter((j) => j.contact);
+    if (cl.length && cr.length) asym += ` · Kontaktzeit L ${ms(cl.reduce((a, j) => a + j.contact, 0) / cl.length)} / R ${ms(cr.reduce((a, j) => a + j.contact, 0) / cr.length)}`;
+  } else if (frontal()) {
+    const two = jumps.filter((j) => j.valgLandL != null);
+    if (two.length) {
+      const l = Math.max(...two.map((j) => j.valgLandL)), r = Math.max(...two.map((j) => j.valgLandR));
+      asym = `Landung: Knie nach innen max. L ${Math.max(0, l).toFixed(0)}° / R ${Math.max(0, r).toFixed(0)}° · Unterschied ${Math.abs(l - r).toFixed(0)}°`;
+      const ld = two.filter((j) => j.landDiff != null);
+      if (ld.length) { const d = ld.reduce((a, j) => a + j.landDiff, 0) / ld.length; asym += Math.abs(d) < 10 ? ' · Füße landen gleichzeitig' : ` · ${d > 0 ? 'rechter' : 'linker'} Fuß landet Ø ${Math.abs(d).toFixed(0)} ms früher`; }
+    }
+  }
+  if (slow === 1 && rate * 1 < 60) sum += ' · Hinweis: Für genaue Höhen Zeitlupe filmen';
+  for (const t of [sum, asym].filter(Boolean)) { const p = document.createElement('p'); p.className = 'summary'; p.textContent = t; box.appendChild(p); }
+  jumps.forEach((j, k) => {
+    let txt = `#${k + 1} @ ${frames[j.a].t.toFixed(2)} s · ${j.legSide === 'beide' ? 'beidbeinig' : 'einbeinig ' + j.legSide} · Höhe ${cm(j.h)} · Flug ${ms(j.flight)}`
+      + (j.contact ? ` · Kontakt ${ms(j.contact)} · RSI ${j.rsi.toFixed(2)}` : '');
+    if (frontal()) txt += ` · Landung Knie innen L ${f0(Math.max(0, j.valgLandL ?? 0))} / R ${f0(Math.max(0, j.valgLandR ?? 0))}`
+      + (j.landDiff != null && Math.abs(j.landDiff) >= 10 ? ` · ${j.landDiff > 0 ? 'rechts' : 'links'} ${Math.abs(j.landDiff).toFixed(0)} ms früher` : '');
+    else txt += ` · Knie beim Ausholen ${f0(j.kneePrep)}, nach Landung ${f0(j.kneeLand)}`;
+    const d = document.createElement('div'); d.textContent = txt;
+    d.addEventListener('click', async () => { video.pause(); await seekTo(frames[Math.min(n - 1, j.bottom)].t); render(); });
+    box.appendChild(d);
+  });
 }
 
 // ---------- Bearbeiten (Punkte ziehen) ----------
@@ -1106,14 +1240,14 @@ async function makeReport() {
   }
   await seekTo(back); render();
   const chartImg = chart.toDataURL('image/png');
-  const title = { squat: 'Kniebeuge', deadlift: 'Kreuzheben', gait: 'Ganganalyse' }[mode];
+  const title = { squat: 'Kniebeuge', deadlift: 'Kreuzheben', gait: 'Ganganalyse', jump: 'Sprunganalyse' }[mode];
   const viewName = { side: 'Seite', front: 'von vorn', back: 'von hinten' }[camView()];
   const who = $('patient').value.trim();
   const items = [...$('reps').children];
   const summary = items.filter((e) => e.tagName === 'P').map((e) => `<p class="sum">${esc(e.textContent)}</p>`).join('')
     || (items.length ? '' : `<p>${esc($('reps').textContent)}</p>`);
   const list = items.filter((e) => e.tagName === 'DIV').map((e) => `<li>${esc(e.textContent)}</li>`).join('');
-  const label = mode === 'gait' ? 'Schritt' : 'Wiederholung';
+  const label = mode === 'gait' ? 'Schritt' : mode === 'jump' ? 'Sprung' : 'Wiederholung';
   const html = `<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><title>${esc(title)} – Bericht</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="${new URL('fonts/fonts.css', location.href).href}">
@@ -1134,7 +1268,7 @@ async function makeReport() {
 <h1>${esc(title)}</h1>
 <div class="meta">${esc(new Date().toLocaleString('de-DE'))} · Ansicht ${esc(viewName)}${who ? ' · ' + esc(who) : ''} · Video ${esc(fileName)} (${trimA.toFixed(1)}–${trimB.toFixed(1)} s)</div>
 <h2>Ergebnis</h2>${summary}${list ? `<ol>${list}</ol>` : ''}
-${shots.length ? `<h2>${mode === 'gait' ? 'Schritte' : 'Wiederholungen'} im Bild</h2><div class="grid">${shots.map((s, k) => `<figure><img src="${s.img}"><figcaption>${label} ${k + 1} · ${s.t.toFixed(2)} s</figcaption><table>${s.vals.map(([n, v]) => `<tr><td>${esc(n)}</td><td>${esc(v)}</td></tr>`).join('')}</table></figure>`).join('')}</div>` : ''}
+${shots.length ? `<h2>${mode === 'gait' ? 'Schritte' : mode === 'jump' ? 'Sprünge (Landung)' : 'Wiederholungen'} im Bild</h2><div class="grid">${shots.map((s, k) => `<figure><img src="${s.img}"><figcaption>${label} ${k + 1} · ${s.t.toFixed(2)} s</figcaption><table>${s.vals.map(([n, v]) => `<tr><td>${esc(n)}</td><td>${esc(v)}</td></tr>`).join('')}</table></figure>`).join('')}</div>` : ''}
 <h2>Verlauf</h2><img class="chart" src="${chartImg}">
 <h2>Erläuterung</h2><p class="legend">${$('legend').innerHTML}</p>
 <p class="legend">Automatische 2D-Auswertung (MediaPipe) eines Prototyps. Werte sind Orientierungswerte und ersetzen keine Befundung.</p>
@@ -1198,7 +1332,9 @@ function drawGuides() {
     x.strokeRect(W * 0.25, H * 0.06, W * 0.5, H * 0.9); // ganzer Körper inkl. Füße und Stange im Rahmen
   }
   if (cam.roll != null) { x.fillStyle = col; x.fillText(`Neigung ${cam.roll.toFixed(1)}°${level ? ' ✓' : ''}`, 12 * dpr, 24 * dpr); }
-  const tip = mode === 'gait'
+  const tip = mode === 'jump'
+    ? 'Stativ, Kamera auf Hüfthöhe, Füße und Boden immer im Bild. Für genaue Sprunghöhen besser mit der Kamera-App in Zeitlupe (120 Bilder/s) filmen.'
+    : mode === 'gait'
     ? 'Kamera fest (Stativ). Person läuft mittig auf die Kamera zu oder von ihr weg, 8–10 m bzw. mind. 8 Schritte.'
     : camView() === 'side' ? 'Seitlich, Kamera 3–4 m entfernt, Körper und Füße komplett im Rahmen.' : 'Gerade von vorn/hinten, Körper und Füße komplett im Rahmen.';
   $('camTip').textContent = tip;
