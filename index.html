@@ -25,61 +25,71 @@
       <button class="tab" data-mode="jump">Sprung</button>
     </nav>
     <div class="controls">
-      <label class="btn primary">
-        Video wählen
-        <input id="file" type="file" accept="video/*" hidden>
-      </label>
-      <button id="record" class="btn" title="Mit der Kamera aufnehmen, mit Hilfslinien für Höhe und Ausrichtung">● Aufnehmen</button>
-      <a id="saveRec" class="btn" hidden>Aufnahme speichern</a>
-      <label>Ansicht
-        <select id="camView">
-          <option value="side" selected>Seite</option>
-          <option value="front">Front (von vorn)</option>
-          <option value="back">Hinten (von hinten)</option>
-        </select>
-      </label>
-      <label id="exerciseWrap">Übung
-        <select id="exercise">
-          <option value="bar" selected>Kniebeuge mit Stange</option>
-          <option value="air">Air Squat (ohne Stange)</option>
-        </select>
-      </label>
-      <label>Modell
-        <select id="model">
-          <option value="lite">Lite (schnell)</option>
-          <option value="full" selected>Full</option>
-          <option value="heavy">Heavy (genau, langsam)</option>
-        </select>
-      </label>
-      <label>Verfahren
-        <select id="method">
-          <option value="fast" selected>Schnell (abspielen)</option>
-          <option value="exact">Genau (Bild für Bild)</option>
-        </select>
-      </label>
-      <label id="slowWrap" title="Zeitlupen-Videos, die verlangsamt abgespielt werden: Faktor wählen, damit die Zeiten stimmen">Zeitlupe
-        <select id="slow">
-          <option value="1" selected>keine / echte Zeit</option>
-          <option value="4">4× (120 als 30 Bilder/s)</option>
-          <option value="8">8× (240 als 30 Bilder/s)</option>
-        </select>
-      </label>
-      <label id="beltWrap">Laufband
-        <input id="belt" type="text" inputmode="decimal" placeholder="km/h" size="5">
-      </label>
-      <label>Analyse-Rate
-        <select id="rate">
-          <option value="120">120 Bilder/s (Zeitlupe)</option>
-          <option value="60">60 Bilder/s</option>
-          <option value="30" selected>30 Bilder/s</option>
-          <option value="15">15 Bilder/s</option>
-        </select>
-      </label>
-      <button id="analyze" class="btn" disabled>Analysieren</button>
-      <input id="patient" type="text" placeholder="Kürzel (optional)" size="12" title="Erscheint im Bericht. Bitte keine vollen Namen.">
-      <button id="report" class="btn" disabled title="Bericht mit Kennzahlen, Standbildern und Verlauf; am iPad über Teilen als PDF sichern">Bericht (PDF)</button>
-      <button id="csv" class="btn" disabled>CSV exportieren</button>
-      <button id="export" class="btn" disabled title="Spielt den Ausschnitt ab und speichert ihn mit allen Linien und Winkeln als Video">Clip exportieren</button>
+      <div class="row main-row">
+        <label class="btn primary">
+          Video wählen
+          <input id="file" type="file" accept="video/*" hidden>
+        </label>
+        <button id="record" class="btn" title="Mit der Kamera aufnehmen, mit Hilfslinien für Höhe und Ausrichtung">● Aufnehmen</button>
+        <a id="saveRec" class="btn" hidden>Aufnahme speichern</a>
+        <label class="field">Ansicht
+          <select id="camView">
+            <option value="side" selected>Seite</option>
+            <option value="front">Front (von vorn)</option>
+            <option value="back">Hinten (von hinten)</option>
+          </select>
+        </label>
+        <button id="analyze" class="btn" disabled>Analysieren</button>
+      </div>
+      <details class="settings" id="settings">
+        <summary>Einstellungen</summary>
+        <div class="row">
+          <label class="field" id="exerciseWrap">Übung
+            <select id="exercise">
+              <option value="bar" selected>Kniebeuge mit Stange</option>
+              <option value="air">Air Squat (ohne Stange)</option>
+            </select>
+          </label>
+          <label class="field" id="sideWrap">Körperseite
+            <select id="side">
+              <option value="auto" selected>automatisch</option>
+              <option value="left">links</option>
+              <option value="right">rechts</option>
+            </select>
+          </label>
+          <label class="field" id="slowWrap" title="Zeitlupen-Videos, die verlangsamt abgespielt werden: Faktor wählen, damit die Zeiten stimmen">Zeitlupe
+            <select id="slow">
+              <option value="1" selected>keine / echte Zeit</option>
+              <option value="4">4× (120 als 30 Bilder/s)</option>
+              <option value="8">8× (240 als 30 Bilder/s)</option>
+            </select>
+          </label>
+          <label class="field" id="beltWrap">Laufband
+            <input id="belt" type="text" inputmode="decimal" placeholder="km/h" size="5">
+          </label>
+          <label class="field">Modell
+            <select id="model">
+              <option value="lite">Lite (schnell)</option>
+              <option value="full" selected>Full</option>
+              <option value="heavy">Heavy (genau, langsam)</option>
+            </select>
+          </label>
+          <label class="field">Verfahren
+            <select id="method">
+              <option value="fast" selected>Schnell (abspielen)</option>
+              <option value="exact">Genau (Bild für Bild)</option>
+            </select>
+          </label>
+          <label class="field">Analyse-Rate
+            <select id="rate">
+              <option value="120">120 Bilder/s (Zeitlupe)</option>
+              <option value="60">60 Bilder/s</option>
+              <option value="30" selected>30 Bilder/s</option>
+              <option value="15">15 Bilder/s</option>
+            </select>
+          </label>
+        </div>
+      </details>
     </div>
   </header>
 
@@ -94,13 +104,6 @@
         <button id="next" class="btn small-btn" disabled title="Ein Bild vor">›</button>
         <input id="seek" type="range" min="0" max="1000" value="0" disabled>
         <span id="time">0.00 s</span>
-        <label class="small" id="sideWrap">Seite
-          <select id="side">
-            <option value="auto" selected>auto</option>
-            <option value="left">links</option>
-            <option value="right">rechts</option>
-          </select>
-        </label>
       </div>
       <div class="tools">
         <span class="small">Zuschnitt:</span>
@@ -125,11 +128,18 @@
       <table id="now"></table>
       <h2 id="repsTitle">Wiederholungen</h2>
       <div id="reps" class="reps">Noch keine Analyse.</div>
-      <p class="legend" id="legend"></p>
+      <h2>Export</h2>
+      <div class="exports">
+        <input id="patient" type="text" placeholder="Kürzel (optional)" title="Erscheint im Bericht. Bitte keine vollen Namen.">
+        <button id="report" class="btn" disabled title="Bericht mit Kennzahlen, Standbildern und Verlauf; am iPad über Teilen als PDF sichern">Bericht (PDF)</button>
+        <button id="csv" class="btn" disabled>CSV</button>
+        <button id="export" class="btn" disabled title="Spielt den Ausschnitt ab und speichert ihn mit allen Linien und Winkeln als Video">Clip</button>
+      </div>
+      <details class="legend-box"><summary>Erklärung der Werte</summary><p class="legend" id="legend"></p></details>
     </aside>
   </main>
 
-  <section class="chartbox">
+  <section class="chartbox" id="chartbox" hidden>
     <canvas id="chart"></canvas>
   </section>
 

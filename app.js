@@ -270,15 +270,31 @@ async function analyze() {
   };
 
   const fast = $('method').value === 'fast' && 'requestVideoFrameCallback' in HTMLVideoElement.prototype;
-  if (fast) await analyzePlayback(n, processFrame, t0);
-  else for (let i = 0; i < n; i++) { const t = await grab(i); processFrame(i, t); progress(i, n, t0, 'Analysiere'); }
+  if (fast) {
+    await analyzePlayback(n, processFrame, t0);
+    // Übersprungene Bilder gezielt nachholen (Einzelbild-Modus), damit Zeiten und Winkel exakt bleiben
+    const miss = [];
+    for (let i = 0; i < n; i++) if (!frames[i]) miss.push(i);
+    if (miss.length) {
+      await landmarker.setOptions({ runningMode: 'IMAGE' });
+      for (let k = 0; k < miss.length; k++) {
+        const i = miss[k];
+        await grab(i);
+        const res = landmarker.detect(work);
+        const lm = res.landmarks && res.landmarks[0] ? res.landmarks[0].map((p) => [p.x, p.y, p.visibility ?? 1]) : null;
+        frames[i] = { t: frameTime(i), lm, bar: null, base: null, direct: true, refill: true };
+        progress(k, miss.length, t0, 'Ergänze übersprungene Bilder', i);
+      }
+    }
+  } else for (let i = 0; i < n; i++) { const t = await grab(i); processFrame(i, t); progress(i, n, t0, 'Analysiere'); }
   landmarker.close();
   const direct = fillGaps(n);
+  interpBar(n);
   smooth();
   chooseSide();
   buildBase();
   finish(`Fertig: ${n} Bilder in ${((performance.now() - t0) / 1000).toFixed(1)} s`
-    + (direct < n ? ` (${direct} direkt erkannt, ${n - direct} dazwischen ergänzt)` : '')
+    + (direct < n ? ` (${n - direct} Bilder ohne Erkennung, dazwischen ergänzt)` : '')
     + ` · ${frames.filter((f) => f.lm).length} mit erkannter Person. Mit „Punkte bearbeiten“ kannst du falsche Punkte zurechtziehen.`);
 }
 
@@ -316,6 +332,16 @@ function analyzePlayback(n, processFrame, t0) {
       video.play().catch(end);
     });
   });
+}
+
+// Stangenpunkt für nachgeholte Bilder zwischen den Nachbarn ergänzen (Tracking läuft nur beim Abspielen)
+function interpBar(n) {
+  for (let i = 0; i < n; i++) {
+    if (!frames[i].refill || frames[i].bar) continue;
+    let a = i - 1; while (a >= 0 && !(frames[a].bar && !frames[a].refill)) a--;
+    let b = i + 1; while (b < n && !(frames[b].bar && !frames[b].refill)) b++;
+    if (a >= 0 && b < n) { const u = (i - a) / (b - a), A = frames[a].bar, B = frames[b].bar; frames[i].bar = { x: A.x + (B.x - A.x) * u, y: A.y + (B.y - A.y) * u }; }
+  }
 }
 
 // Fehlende Bilder (beim schnellen Abspielen übersprungen) linear zwischen den Nachbarn ergänzen
@@ -744,6 +770,16 @@ function findSteps() {
     else if (s && s === sign && Math.abs(m.ankDiff) > Math.abs(metrics[peak].ankDiff)) peak = i;
   });
   if (peak >= 0 && sign) ev.push(peak);
+  // Ausreißer entfernen: Schritte < 0,3 s auseinander oder zweimal derselbe Fuß → den deutlicheren behalten
+  const mag = (i) => Math.abs(metrics[i].ankDiff), sideOf = (i) => Math.sign(metrics[i].ankDiff);
+  for (let changed = true; changed;) {
+    changed = false;
+    for (let k = 1; k < ev.length; k++) {
+      if (frames[ev[k]].t - frames[ev[k - 1]].t < 0.3 || sideOf(ev[k]) === sideOf(ev[k - 1])) {
+        ev.splice(mag(ev[k]) >= mag(ev[k - 1]) ? k - 1 : k, 1); changed = true; break;
+      }
+    }
+  }
   // Schritte direkt am Clip-Rand sind meist abgeschnitten
   while (ev.length && ev[ev.length - 1] >= metrics.length - 2) ev.pop();
   while (ev.length && ev[0] <= 1) ev.shift();
@@ -1091,9 +1127,13 @@ function tag(text, p, fs) {
 }
 
 function drawChart() {
-  const W = chart.width, H = chart.height, dpr = window.devicePixelRatio || 1;
+  const has = metrics.some(Boolean), dpr = window.devicePixelRatio || 1;
+  $('chartbox').hidden = !has;
+  if (!has) return;
+  const rr = chart.getBoundingClientRect();
+  if (chart.width !== Math.round(rr.width * dpr)) { chart.width = Math.round(rr.width * dpr); chart.height = Math.round(rr.height * dpr); }
+  const W = chart.width, H = chart.height;
   cctx.clearRect(0, 0, W, H);
-  if (!metrics.some(Boolean)) return;
   const cfg = mode === 'gait'
     ? { min: -20, max: 20, ticks: [-20, -10, 0, 10, 20], unit: '°', series: [['Becken', 'pelvis'], ['Rumpf', 'trunk'], ['Knie L', 'valgL'], ['Knie R', 'valgR']] }
     : frontal()
@@ -1388,6 +1428,7 @@ function setStatus(t) { $('status').textContent = t; }
 function setHint(t) { $('hint').textContent = t; }
 
 applyView();
+if (window.innerWidth >= 1100) $('settings').open = true;
 
 // ---------- Offline (Service Worker) ----------
 if ('serviceWorker' in navigator && window.isSecureContext) {
