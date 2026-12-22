@@ -1,0 +1,4 @@
+/* Lato und Michroma (SIL Open Font License), lokal eingebunden für den Offline-Betrieb */
+@font-face { font-family:'Lato'; font-style:normal; font-weight:400; font-display:swap; src:url(lato-400.woff2) format('woff2'); }
+@font-face { font-family:'Lato'; font-style:normal; font-weight:700; font-display:swap; src:url(lato-700.woff2) format('woff2'); }
+@font-face { font-family:'Michroma'; font-style:normal; font-weight:400; font-display:swap; src:url(michroma-400.woff2) format('woff2'); }

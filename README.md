@@ -25,3 +25,15 @@ Oder per CLI im Ordner: `npx vercel deploy`.
 - Winkel sind 2D in der Bildebene: Kamera senkrecht zur Seite und auf Hüfthöhe stellen.
 - Stange ↔ Mittelfuß ist bei nahen, tiefen Kamerapositionen durch Perspektive verfälscht.
 - Hantel-Tracking ist einfaches Template-Matching; bei starker Verdeckung kann es abdriften.
+
+## Offline / Home-Bildschirm
+- KI-Laufzeit (MediaPipe Tasks Vision 1.5.0, Apache 2.0, `vendor/mediapipe`) und Pose-Modelle (`models/`, Lite/Full/Heavy) liegen im Repo, Schriften (Lato, Michroma, OFL) in `fonts/`.
+- `sw.js` speichert App, Laufzeit, Lite- und Full-Modell beim ersten Öffnen; Heavy beim ersten Benutzen. Danach läuft alles ohne Internet.
+- iPad: in Safari öffnen → Teilen → „Zum Home-Bildschirm“.
+- Bei Änderungen an `vendor/`, `models/` oder `fonts/` die `VERSION` in `sw.js` erhöhen.
+
+## Weitere Funktionen
+- Schnelle Analyse: Video wird abgespielt statt Bild für Bild angesprungen; übersprungene Bilder werden interpoliert („Genau“ = altes Verfahren).
+- Bericht (PDF): öffnet eine Druckansicht mit Kennzahlen, Standbildern und Verlauf.
+- Aufnehmen: Kamera mit Hilfslinien (Hüfthöhe, Mittellinie, Laufweg) und Neigungsanzeige.
+- Ganganalyse: Schrittzeit L/R, Symmetrie-Abweichung, auf dem Laufband Schrittlänge aus Bandgeschwindigkeit × Schrittzeit.

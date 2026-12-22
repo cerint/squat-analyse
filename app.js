@@ -4,10 +4,10 @@
 // Alle Punkte lassen sich per Maus/Finger korrigieren oder komplett manuell setzen und verfolgen.
 
 const params = new URLSearchParams(location.search);
-const MP_VERSION = '1.5.0';
-const MP_BASE = params.get('mp') || `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VERSION}`;
-const MODEL_URL = (m) =>
-  `https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_${m}/float16/latest/pose_landmarker_${m}.task`;
+// KI-Laufzeit (MediaPipe Tasks Vision 1.5.0, Apache 2.0) und Pose-Modelle liegen in der App selbst,
+// damit alles offline und ohne fremde Server läuft.
+const MP_BASE = params.get('mp') || new URL('vendor/mediapipe', location.href).href;
+const MODEL_URL = (m) => new URL(`models/pose_landmarker_${m}.task`, location.href).href;
 
 // MediaPipe-Landmark-Indizes (Pose, 33 Punkte). „left“ = linke Körperseite der Person.
 const IDX = {
@@ -62,14 +62,20 @@ const allKeys = () => [...J().joints, ...barKeys()];
 const barTaps = () => barKeys().length > 0;
 
 // ---------- Video laden ----------
-$('file').addEventListener('change', async (e) => {
+$('file').addEventListener('change', (e) => {
   const file = e.target.files[0];
-  if (!file) return;
-  fileName = file.name.replace(/\.[^.]+$/, '');
+  if (file) loadVideo(file, file.name.replace(/\.[^.]+$/, ''));
+});
+async function loadVideo(blob, name) {
+  fileName = name;
   resetAnalysis(); barSeed = null;
-  video.src = URL.createObjectURL(file);
+  video.src = URL.createObjectURL(blob);
   video.load();
   await once(video, 'loadedmetadata');
+  if (!Number.isFinite(video.duration)) {
+    // Aufnahmen per MediaRecorder (webm) kennen ihre Länge erst nach einem Sprung ans Ende
+    video.currentTime = 1e9; await once(video, 'seeked'); video.currentTime = 0; await once(video, 'seeked');
+  }
   trimA = 0; trimB = video.duration;
   try { await video.play(); video.pause(); } catch (_) { /* iOS: ok */ }
   vw = video.videoWidth; vh = video.videoHeight;
@@ -83,7 +89,7 @@ $('file').addEventListener('change', async (e) => {
   startHint();
   setStatus(`Video geladen: ${vw}×${vh}, ${video.duration.toFixed(1)} s`);
   render();
-});
+}
 
 function startHint() {
   const cut = (mode === 'gait' ? 'Kamera fest auf Hüfthöhe, Person läuft gerade auf sie zu oder von ihr weg. ' : '')
@@ -113,12 +119,13 @@ function seekTo(t) {
 function applyView() {
   $('sideWrap').style.display = frontal() ? 'none' : '';
   $('exerciseWrap').style.display = mode === 'squat' ? '' : 'none';
+  $('beltWrap').style.display = mode === 'gait' ? '' : 'none';
   $('camView').querySelector('option[value="side"]').disabled = mode === 'gait';
   $('repsTitle').textContent = mode === 'gait' ? 'Schritte' : 'Wiederholungen';
   document.querySelectorAll('#tabs .tab').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
   buildPanel();
   $('legend').innerHTML = mode === 'gait'
-    ? 'Beckenneigung: Hüftlinie gegen die Waagerechte (beim Gehen sinkt normal die Seite des Schwungbeins etwas ab). Rumpf: seitliche Neigung Schultermitte gegen Hüftmitte. Becken und Rumpf werden relativ zum Mittelwert des Clips angezeigt, damit eine leicht schiefe Kamera nicht stört. Knie: Abweichung von der Linie Hüfte–Sprunggelenk (nach innen = Valgus). Spurbreite: Abstand der Sprunggelenke in % der Hüftbreite. Ein Schritt wird gezählt, wenn der vordere Fuß wechselt; danach folgt die Standphase dieses Beins. Knie-Werte pro Schritt gelten für das Standbein, in der Schwungphase ist der Frontalwinkel durch die Kniebeugung verfälscht.<br>Kamera fest auf Hüfthöhe, Person läuft gerade auf die Kamera zu (Front) oder von ihr weg (Hinten). Am besten „30 Bilder/s“.<br>Manuelles Verfolgen klappt beim Gehen schlecht, weil die Person im Bild größer bzw. kleiner wird. Lieber KI-Analyse und einzelne Punkte korrigieren.'
+    ? 'Beckenneigung: Hüftlinie gegen die Waagerechte (beim Gehen sinkt normal die Seite des Schwungbeins etwas ab). Rumpf: seitliche Neigung Schultermitte gegen Hüftmitte. Becken und Rumpf werden relativ zum Mittelwert des Clips angezeigt, damit eine leicht schiefe Kamera nicht stört. Knie: Abweichung von der Linie Hüfte–Sprunggelenk (nach innen = Valgus). Spurbreite: Abstand der Sprunggelenke in % der Hüftbreite. Schrittzeit: vom Aufsetzen des einen bis zum Aufsetzen des anderen Fußes (Aufsetzen ≈ größter Abstand der Füße). Symmetrie-Abweichung: Unterschied links/rechts in % des Mittelwerts, unter etwa 5–10 % gilt als symmetrisch. Schrittlänge nur auf dem Laufband: Bandgeschwindigkeit × Schrittzeit (berechnet, nicht gemessen). Ein Schritt wird gezählt, wenn der vordere Fuß wechselt; danach folgt die Standphase dieses Beins. Knie-Werte pro Schritt gelten für das Standbein, in der Schwungphase ist der Frontalwinkel durch die Kniebeugung verfälscht.<br>Kamera fest auf Hüfthöhe, Person läuft gerade auf die Kamera zu (Front) oder von ihr weg (Hinten). Am besten „30 Bilder/s“.<br>Manuelles Verfolgen klappt beim Gehen schlecht, weil die Person im Bild größer bzw. kleiner wird. Lieber KI-Analyse und einzelne Punkte korrigieren.'
     : frontal()
     ? 'Beckenneigung: Hüftlinie gegen die Waagerechte. Hüftverschiebung: Hüftmitte gegenüber der Mitte zwischen den Füßen, in % der Standbreite. Knie: Abweichung von der Linie Hüfte–Sprunggelenk (nach innen = Valgus). L/R = linke/rechte Körperseite der Person.<br>Kamera auf Hüfthöhe, gerade von vorn bzw. hinten.<br>Korrigieren: „Punkte bearbeiten“. Ohne KI: „Manuell setzen“, dann „Ab hier verfolgen“.'
     : 'Kniewinkel und Hüftwinkel: Innenwinkel, 180° = gestreckt. Rumpf- und Schienbeinneigung: gegen die Bildsenkrechte.<br>'
@@ -142,6 +149,7 @@ document.querySelectorAll('#tabs .tab').forEach((b) => b.addEventListener('click
   if (!barTaps()) barSeed = null;
   applyView(); if (vw && !frames.length) startHint(); render();
 }));
+$('belt').addEventListener('change', () => { if (frames.length && mode === 'gait') { recompute(); render(); } });
 $('exercise').addEventListener('change', () => {
   if (!barTaps()) barSeed = null;
   applyView(); if (vw && !frames.length) startHint();
@@ -235,26 +243,89 @@ async function analyze() {
   frames = new Array(n); metrics = []; edits = {};
   const useBar = barSeed && barTaps() && barSeed.t >= trimA - 0.05 && barSeed.t <= trimB;
   const seedIdx = useBar ? Math.min(n - 1, Math.max(0, Math.round((barSeed.t - trimA) * rate - 0.25))) : -1;
-  const bt = new Tracker(rate);
+  const bt = new Tracker(rate), baseR = bt.R;
+  let barStarted = false, lastBar = -1;
   const t0 = performance.now();
-
-  for (let i = 0; i < n; i++) {
-    const t = await grab(i);
+  // Verarbeitet das Bild, das gerade in „work“ liegt
+  const processFrame = (i, t) => {
     const res = landmarker.detectForVideo(work, Math.round(t * 1000) + 1);
     const lm = res.landmarks && res.landmarks[0] ? res.landmarks[0].map((p) => [p.x, p.y, p.visibility ?? 1]) : null;
     let bar = null;
     if (seedIdx >= 0 && i >= seedIdx) {
       const img = trackImage();
-      bar = i === seedIdx ? bt.init(img, barSeed.x, barSeed.y) : bt.update(img);
+      if (!barStarted) { bar = bt.init(img, barSeed.x, barSeed.y); barStarted = true; }
+      else { bt.R = baseR * Math.min(4, i - lastBar); bar = bt.update(img); }
+      lastBar = i;
     }
-    frames[i] = { t, lm, bar, base: null };
-    progress(i, n, t0, 'Analysiere');
-  }
+    frames[i] = { t: frameTime(i), lm, bar, base: null, direct: true };
+  };
+
+  const fast = $('method').value === 'fast' && 'requestVideoFrameCallback' in HTMLVideoElement.prototype;
+  if (fast) await analyzePlayback(n, processFrame, t0);
+  else for (let i = 0; i < n; i++) { const t = await grab(i); processFrame(i, t); progress(i, n, t0, 'Analysiere'); }
   landmarker.close();
+  const direct = fillGaps(n);
   smooth();
   chooseSide();
   buildBase();
-  finish(`Fertig: ${n} Bilder in ${((performance.now() - t0) / 1000).toFixed(1)} s · ${frames.filter((f) => f.lm).length} mit erkannter Person. Mit „Punkte bearbeiten“ kannst du falsche Punkte zurechtziehen.`);
+  finish(`Fertig: ${n} Bilder in ${((performance.now() - t0) / 1000).toFixed(1)} s`
+    + (direct < n ? ` (${direct} direkt erkannt, ${n - direct} dazwischen ergänzt)` : '')
+    + ` · ${frames.filter((f) => f.lm).length} mit erkannter Person. Mit „Punkte bearbeiten“ kannst du falsche Punkte zurechtziehen.`);
+}
+
+// Schnell: Video abspielen und jedes neue Bild direkt auswerten (kein langsames Springen von Bild zu Bild).
+// Die Abspielgeschwindigkeit passt sich der Rechenzeit an; übersprungene Bilder werden später ergänzt.
+function analyzePlayback(n, processFrame, t0) {
+  return new Promise((resolve) => {
+    let last = -1, avg = 0, done = false, count = 0;
+    const end = () => { if (done) return; done = true; video.pause(); video.playbackRate = 1; resolve(); };
+    const cb = (now, meta) => {
+      if (done) return;
+      const t = meta.mediaTime;
+      const i = Math.round((t - trimA) * rate - 0.25);
+      if (i >= n || t >= trimB) return end();
+      if (i > last && i >= 0) {
+        const a = performance.now();
+        wctx.drawImage(video, 0, 0, work.width, work.height);
+        processFrame(i, t);
+        const dt = performance.now() - a;
+        avg = count++ ? avg * 0.85 + dt * 0.15 : dt;
+        if (count % 5 === 0) video.playbackRate = Math.max(0.1, Math.min(2, 0.85 * (1000 / rate) / avg));
+        last = i;
+        progress(i, n, t0, 'Analysiere', i);
+      }
+      video.requestVideoFrameCallback(cb);
+    };
+    video.addEventListener('ended', end, { once: true });
+    // Erstes Bild vorab auswerten: der erste Aufruf ist langsam (Modell wird initialisiert)
+    seekTo(frameTime(0)).then(() => {
+      wctx.drawImage(video, 0, 0, work.width, work.height);
+      const a = performance.now(); processFrame(0, frameTime(0)); processFrame.first = performance.now() - a;
+      last = 0;
+      video.playbackRate = 0.25;
+      video.requestVideoFrameCallback(cb);
+      video.play().catch(end);
+    });
+  });
+}
+
+// Fehlende Bilder (beim schnellen Abspielen übersprungen) linear zwischen den Nachbarn ergänzen
+function fillGaps(n) {
+  const have = [];
+  for (let i = 0; i < n; i++) if (frames[i]) have.push(i);
+  if (!have.length) { for (let i = 0; i < n; i++) frames[i] = { t: frameTime(i), lm: null, bar: null, base: null }; return 0; }
+  const lerpPts = (A, B, u) => (A && B ? A.map((p, j) => [p[0] + (B[j][0] - p[0]) * u, p[1] + (B[j][1] - p[1]) * u, Math.min(p[2], B[j][2])]) : null);
+  const lerpBar = (A, B, u) => (A && B ? { x: A.x + (B.x - A.x) * u, y: A.y + (B.y - A.y) * u } : null);
+  for (let i = 0; i < n; i++) {
+    if (frames[i]) continue;
+    const a = have.filter((k) => k < i).pop(), b = have.find((k) => k > i);
+    const A = a != null ? frames[a] : null, B = b != null ? frames[b] : null;
+    let lm = null, bar = null;
+    if (A && B) { const u = (i - a) / (b - a); lm = lerpPts(A.lm, B.lm, u); bar = lerpBar(A.bar, B.bar, u); }
+    else { const C = A || B; lm = C.lm; bar = C.bar; }
+    frames[i] = { t: frameTime(i), lm, bar, base: null, direct: false };
+  }
+  return have.length;
 }
 
 function progress(i, n, t0, verb, fi = i) {
@@ -603,7 +674,7 @@ function updatePanel(m) { if (!plausible) m = null; panelRows().forEach(([, fn],
 // ---------- Wiederholungen ----------
 let reps = [];
 function findReps() {
-  reps = [];
+  reps = []; gait = { text: '' };
   if (mode === 'gait') return findSteps();
   const [START, END, MIN] = frontal() ? [15, 8, 20] : mode === 'deadlift' ? [50, 30, 60] : [40, 25, 60];
   let state = 'top', start = 0, maxI = -1;
@@ -672,6 +743,7 @@ function findSteps() {
   const avg = (key) => all.reduce((a, x) => a + x[key], 0) / all.length;
   const dur = frames[ev[ev.length - 1]].t - frames[ev[0]].t;
   const cad = ev.length > 1 && dur > 0 ? `${((ev.length - 1) / dur * 60).toFixed(0)} Schritte/min` : '–';
+  gait = gaitTiming(ev);
   box.innerHTML = '';
   const sum = document.createElement('p');
   sum.className = 'summary';
@@ -680,6 +752,7 @@ function findSteps() {
     + `Rumpf max. links ${maxDir('trunk', 1).toFixed(0)}° / rechts ${maxDir('trunk', -1).toFixed(0)}° · `
     + `Knie innen (Standphase) max. L ${kneeMax(true).toFixed(0)}° / R ${kneeMax(false).toFixed(0)}°`;
   box.appendChild(sum);
+  if (gait.text) { const g = document.createElement('p'); g.className = 'summary'; g.textContent = gait.text; box.appendChild(g); }
   reps.forEach((r, k) => {
     const { span, left } = stance[k];
     const pel = span.reduce((a, x) => (Math.abs(x.pelvis) > Math.abs(a) ? x.pelvis : a), 0);
@@ -689,6 +762,30 @@ function findSteps() {
     d.addEventListener('click', async () => { video.pause(); await seekTo(frames[r.bottom].t); render(); });
     box.appendChild(d);
   });
+}
+
+// Schrittzeiten links/rechts, Symmetrie, auf dem Laufband auch Schrittlänge.
+// Schrittzeit eines Beins = Zeit vom Aufsetzen des anderen Fußes bis zum Aufsetzen dieses Fußes.
+let gait = { text: '' };
+function gaitTiming(ev) {
+  const st = { L: [], R: [] };
+  for (let k = 1; k < ev.length; k++) {
+    const side = leadLeft(metrics[ev[k]].ankDiff) ? 'L' : 'R';
+    st[side].push(frames[ev[k]].t - frames[ev[k - 1]].t);
+  }
+  const mean = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
+  const L = mean(st.L), Rt = mean(st.R);
+  const out = { stepL: L, stepR: Rt, nL: st.L.length, nR: st.R.length, si: null, belt: null, lenL: null, lenR: null, text: '' };
+  if (L == null || Rt == null) { out.text = 'Für Schrittzeiten links/rechts braucht es mindestens 3 erkannte Schritte.'; return out; }
+  out.si = Math.abs(L - Rt) / ((L + Rt) / 2) * 100;
+  out.text = `Schrittzeit L ${L.toFixed(2)} s / R ${Rt.toFixed(2)} s · Doppelschritt ${(L + Rt).toFixed(2)} s · Symmetrie-Abweichung ${out.si.toFixed(0)} %`;
+  const kmh = parseFloat(String($('belt').value).replace(',', '.'));
+  if (kmh > 0) {
+    const v = kmh / 3.6;
+    out.belt = kmh; out.lenL = v * L; out.lenR = v * Rt;
+    out.text += ` · Schrittlänge (berechnet aus ${kmh} km/h × Schrittzeit) L ${(out.lenL * 100).toFixed(0)} cm / R ${(out.lenR * 100).toFixed(0)} cm`;
+  }
+  return out;
 }
 
 // ---------- Bearbeiten (Punkte ziehen) ----------
@@ -984,17 +1081,180 @@ $('csv').addEventListener('click', () => {
   a.download = `${fileName}_${mode}_${camView()}_analyse.csv`; a.click();
 });
 
+// ---------- Bericht (zum Drucken bzw. als PDF teilen) ----------
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+$('report').addEventListener('click', makeReport);
+async function makeReport() {
+  if (!frames.length || analyzing || exporting) return;
+  // Fenster sofort öffnen (sonst blockt Safari das Pop-up), Inhalt danach füllen
+  const w = window.open('', '_blank');
+  if (!w) { setStatus('Bitte Pop-ups für diese Seite erlauben, um den Bericht zu öffnen.'); return; }
+  w.document.write('<p style="font-family:sans-serif">Bericht wird erstellt …</p>');
+  video.pause(); setEdit(false);
+  const back = video.currentTime;
+  const snap = () => {
+    const c = document.createElement('canvas'), k = Math.min(1, 520 / view.height);
+    c.width = Math.round(view.width * k); c.height = Math.round(view.height * k);
+    c.getContext('2d').drawImage(view, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', 0.82);
+  };
+  const shots = [];
+  for (const r of reps.slice(0, 8)) {
+    await seekTo(frames[r.bottom].t); render();
+    const vals = panelRows().map(([n, fn]) => [n, metrics[r.bottom] && plausible ? fn(metrics[r.bottom]) : '–']);
+    shots.push({ t: frames[r.bottom].t, img: snap(), vals });
+  }
+  await seekTo(back); render();
+  const chartImg = chart.toDataURL('image/png');
+  const title = { squat: 'Kniebeuge', deadlift: 'Kreuzheben', gait: 'Ganganalyse' }[mode];
+  const viewName = { side: 'Seite', front: 'von vorn', back: 'von hinten' }[camView()];
+  const who = $('patient').value.trim();
+  const items = [...$('reps').children];
+  const summary = items.filter((e) => e.tagName === 'P').map((e) => `<p class="sum">${esc(e.textContent)}</p>`).join('')
+    || (items.length ? '' : `<p>${esc($('reps').textContent)}</p>`);
+  const list = items.filter((e) => e.tagName === 'DIV').map((e) => `<li>${esc(e.textContent)}</li>`).join('');
+  const label = mode === 'gait' ? 'Schritt' : 'Wiederholung';
+  const html = `<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><title>${esc(title)} – Bericht</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="${new URL('fonts/fonts.css', location.href).href}">
+<style>
+ body{font:14px/1.45 Lato,sans-serif;color:#1d1b19;margin:24px;}
+ h1{font:400 20px Michroma,sans-serif;letter-spacing:.05em;text-transform:uppercase;margin:0 0 4px;}
+ h2{font:400 13px Michroma,sans-serif;text-transform:uppercase;letter-spacing:.06em;color:#857545;margin:22px 0 8px;border-bottom:1px solid #e3dfd3;padding-bottom:4px;}
+ .meta{color:#625c51;margin-bottom:8px}.sum{font-weight:700}
+ .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px;}
+ figure{margin:0;border:1px solid #e3dfd3;border-radius:10px;padding:8px;break-inside:avoid;}
+ figure img{width:100%;border-radius:6px;display:block} figcaption{font-weight:700;margin:6px 0 4px}
+ table{width:100%;border-collapse:collapse;font-size:12px} td{padding:2px 0;border-bottom:1px solid #f2f0ea} td:last-child{text-align:right;font-weight:700}
+ .chart{width:100%;border-radius:8px;background:#1d1b19} .legend{color:#625c51;font-size:12px}
+ .bar{display:flex;gap:10px;margin-bottom:16px} .bar button{font:700 14px Lato;border:1px solid #9f8f5b;background:#9f8f5b;color:#fff;border-radius:48px;padding:8px 18px}
+ @media print{.bar{display:none} body{margin:10mm}}
+</style></head><body>
+<div class="bar"><button onclick="print()">Drucken / als PDF sichern</button></div>
+<h1>${esc(title)}</h1>
+<div class="meta">${esc(new Date().toLocaleString('de-DE'))} · Ansicht ${esc(viewName)}${who ? ' · ' + esc(who) : ''} · Video ${esc(fileName)} (${trimA.toFixed(1)}–${trimB.toFixed(1)} s)</div>
+<h2>Ergebnis</h2>${summary}${list ? `<ol>${list}</ol>` : ''}
+${shots.length ? `<h2>${mode === 'gait' ? 'Schritte' : 'Wiederholungen'} im Bild</h2><div class="grid">${shots.map((s, k) => `<figure><img src="${s.img}"><figcaption>${label} ${k + 1} · ${s.t.toFixed(2)} s</figcaption><table>${s.vals.map(([n, v]) => `<tr><td>${esc(n)}</td><td>${esc(v)}</td></tr>`).join('')}</table></figure>`).join('')}</div>` : ''}
+<h2>Verlauf</h2><img class="chart" src="${chartImg}">
+<h2>Erläuterung</h2><p class="legend">${$('legend').innerHTML}</p>
+<p class="legend">Automatische 2D-Auswertung (MediaPipe) eines Prototyps. Werte sind Orientierungswerte und ersetzen keine Befundung.</p>
+</body></html>`;
+  w.document.open(); w.document.write(html); w.document.close();
+}
+
+// ---------- Direkt aufnehmen mit Hilfslinien ----------
+let cam = null;
+$('record').addEventListener('click', openCam);
+async function openCam() {
+  if (analyzing || exporting) return;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { setStatus('Kamera wird von diesem Browser nicht unterstützt.'); return; }
+  // Neigungssensor (iOS fragt hier einmal nach Erlaubnis)
+  try { if (window.DeviceMotionEvent && DeviceMotionEvent.requestPermission) await DeviceMotionEvent.requestPermission(); } catch (_) { /* ohne Wasserwaage */ }
+  const ui = $('cam'); ui.hidden = false;
+  cam = { facing: 'environment', rec: null, chunks: [], roll: null, raf: 0 };
+  await startStream();
+  window.addEventListener('devicemotion', onMotion);
+  drawGuides();
+}
+async function startStream() {
+  if (cam.stream) cam.stream.getTracks().forEach((t) => t.stop());
+  try {
+    cam.stream = await navigator.mediaDevices.getUserMedia({ audio: false,
+      video: { facingMode: cam.facing, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 60 } } });
+  } catch (err) { $('camInfo').textContent = 'Kamera nicht verfügbar: ' + err.message; return; }
+  const v = $('camVideo'); v.srcObject = cam.stream; await v.play().catch(() => {});
+  const st = cam.stream.getVideoTracks()[0].getSettings();
+  $('camInfo').textContent = `${st.width || '?'}×${st.height || '?'} · ${Math.round(st.frameRate || 0) || '?'} Bilder/s`;
+}
+function onMotion(e) {
+  const g = e.accelerationIncludingGravity; if (!g || g.x == null) return;
+  const ang = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
+  let roll = Math.atan2(g.x, -g.y) * 180 / Math.PI + ang; // 0° = Gerät gerade
+  roll = ((roll + 540) % 360) - 180;
+  if (Math.abs(roll) > 90) roll = ((roll + 360) % 180) - (roll > 0 ? 180 : 0); // Querformat
+  cam.roll = roll;
+}
+function drawGuides() {
+  if (!cam) return;
+  const c = $('camGuide'), v = $('camVideo'), r = v.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  const sr = c.parentElement.getBoundingClientRect();
+  c.style.left = (r.left - sr.left) + 'px'; c.style.top = (r.top - sr.top) + 'px';
+  if (c.width !== Math.round(r.width * dpr)) { c.width = Math.round(r.width * dpr); c.height = Math.round(r.height * dpr); c.style.width = r.width + 'px'; c.style.height = r.height + 'px'; }
+  const x = c.getContext('2d'), W = c.width, H = c.height;
+  x.clearRect(0, 0, W, H);
+  const level = cam.roll != null && Math.abs(cam.roll) < 2;
+  const col = cam.roll == null ? 'rgba(227,223,211,.85)' : level ? '#52b788' : '#ff6b6b';
+  x.lineWidth = 2 * dpr; x.setLineDash([10 * dpr, 8 * dpr]); x.strokeStyle = 'rgba(227,223,211,.7)';
+  x.beginPath(); x.moveTo(W / 2, 0); x.lineTo(W / 2, H); x.stroke();
+  x.setLineDash([]); x.strokeStyle = col; x.lineWidth = 3 * dpr;
+  x.beginPath(); x.moveTo(0, H / 2); x.lineTo(W, H / 2); x.stroke();
+  x.font = `700 ${14 * dpr}px Lato, sans-serif`; x.fillStyle = col;
+  x.fillText('Hüfthöhe: Kamera auf Höhe der Hüfte, Hüfte auf dieser Linie', 12 * dpr, H / 2 - 8 * dpr);
+  x.strokeStyle = 'rgba(159,143,91,.9)'; x.lineWidth = 2 * dpr;
+  if (mode === 'gait') {
+    // Laufweg: zwei Linien, die zur Bildmitte zusammenlaufen
+    x.beginPath(); x.moveTo(W * 0.2, H); x.lineTo(W * 0.46, H / 2); x.moveTo(W * 0.8, H); x.lineTo(W * 0.54, H / 2); x.stroke();
+  } else {
+    x.strokeRect(W * 0.25, H * 0.06, W * 0.5, H * 0.9); // ganzer Körper inkl. Füße und Stange im Rahmen
+  }
+  if (cam.roll != null) { x.fillStyle = col; x.fillText(`Neigung ${cam.roll.toFixed(1)}°${level ? ' ✓' : ''}`, 12 * dpr, 24 * dpr); }
+  const tip = mode === 'gait'
+    ? 'Kamera fest (Stativ). Person läuft mittig auf die Kamera zu oder von ihr weg, 8–10 m bzw. mind. 8 Schritte.'
+    : camView() === 'side' ? 'Seitlich, Kamera 3–4 m entfernt, Körper und Füße komplett im Rahmen.' : 'Gerade von vorn/hinten, Körper und Füße komplett im Rahmen.';
+  $('camTip').textContent = tip;
+  cam.raf = requestAnimationFrame(drawGuides);
+}
+$('camFlip').addEventListener('click', async () => { cam.facing = cam.facing === 'environment' ? 'user' : 'environment'; await startStream(); });
+$('camRec').addEventListener('click', () => {
+  if (!cam || !cam.stream) return;
+  if (cam.rec) { cam.rec.stop(); return; }
+  const mime = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find((t) => MediaRecorder.isTypeSupported(t));
+  cam.rec = new MediaRecorder(cam.stream, mime ? { mimeType: mime, videoBitsPerSecond: 12e6 } : undefined);
+  cam.chunks = []; const started = performance.now();
+  cam.rec.ondataavailable = (e) => { if (e.data && e.data.size) cam.chunks.push(e.data); };
+  cam.rec.onstop = () => {
+    const blob = new Blob(cam.chunks, { type: cam.rec.mimeType || mime || 'video/webm' });
+    const name = `aufnahme_${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}`;
+    closeCam();
+    // Aufnahme kann über „Aufnahme speichern“ gesichert werden
+    const save = $('saveRec'); save.href = URL.createObjectURL(blob);
+    save.download = `${name}.${blob.type.includes('mp4') ? 'mp4' : 'webm'}`; save.hidden = false;
+    loadVideo(blob, name);
+  };
+  cam.rec.start(500);
+  $('camRec').textContent = '■ Stopp'; $('camRec').classList.add('rec');
+  const tick = () => { if (cam && cam.rec && cam.rec.state === 'recording') { $('camInfo').textContent = `Aufnahme ${((performance.now() - started) / 1000).toFixed(1)} s`; setTimeout(tick, 200); } };
+  tick();
+});
+$('camClose').addEventListener('click', () => { if (cam && cam.rec && cam.rec.state === 'recording') { cam.rec.onstop = null; cam.rec.stop(); } closeCam(); });
+function closeCam() {
+  if (!cam) return;
+  cancelAnimationFrame(cam.raf);
+  window.removeEventListener('devicemotion', onMotion);
+  if (cam.stream) cam.stream.getTracks().forEach((t) => t.stop());
+  $('camVideo').srcObject = null;
+  $('cam').hidden = true; $('camRec').textContent = '● Aufnahme'; $('camRec').classList.remove('rec');
+  cam = null;
+}
+
 // ---------- Hilfen ----------
-const BUTTONS = ['analyze', 'manual', 'play', 'seek', 'file', 'prev', 'next', 'edit', 'trimIn', 'trimOut', 'trimReset', 'export', 'camView', 'exercise'];
+const BUTTONS = ['analyze', 'manual', 'play', 'seek', 'file', 'prev', 'next', 'edit', 'trimIn', 'trimOut', 'trimReset', 'export', 'camView', 'exercise', 'report', 'record'];
 function disableAll() { [...BUTTONS, 'csv', 'retrack', 'clearEdit'].forEach((id) => ($(id).disabled = true)); document.querySelectorAll('#tabs .tab').forEach((b) => (b.disabled = true)); }
 function enable() {
   BUTTONS.forEach((id) => ($(id).disabled = false));
   document.querySelectorAll('#tabs .tab').forEach((b) => (b.disabled = false));
   $('edit').disabled = !frames.length;
   $('csv').disabled = !frames.length;
+  $('report').disabled = !frames.length;
   updateEditInfo();
 }
 function setStatus(t) { $('status').textContent = t; }
 function setHint(t) { $('hint').textContent = t; }
 
 applyView();
+
+// ---------- Offline (Service Worker) ----------
+if ('serviceWorker' in navigator && window.isSecureContext) {
+  navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).then(() => { $('offline').hidden = false; })
+    .catch((err) => console.warn('Offline-Modus nicht verfügbar', err));
+}

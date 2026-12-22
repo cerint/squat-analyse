@@ -5,15 +5,19 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <title>Bewegungsanalyse – Prototyp</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lato:wght@400;700&family=Michroma&display=swap">
+  <link rel="stylesheet" href="fonts/fonts.css">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" href="icons/favicon.png">
+  <meta name="apple-mobile-web-app-title" content="Bewegung">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="mobile-web-app-capable" content="yes">
   <link rel="stylesheet" href="style.css">
   <meta name="theme-color" content="#060809">
 </head>
 <body>
   <header>
-    <h1>Bewegungsanalyse <span class="tag">Prototyp</span></h1>
+    <h1>Bewegungsanalyse <span class="tag">Prototyp</span> <span class="tag" id="offline" hidden title="KI-Modell und App sind auf dem Gerät gespeichert">offline bereit</span></h1>
     <nav class="tabs" id="tabs">
       <button class="tab active" data-mode="squat">Kniebeuge</button>
       <button class="tab" data-mode="deadlift">Kreuzheben</button>
@@ -24,6 +28,8 @@
         Video wählen
         <input id="file" type="file" accept="video/*" hidden>
       </label>
+      <button id="record" class="btn" title="Mit der Kamera aufnehmen, mit Hilfslinien für Höhe und Ausrichtung">● Aufnehmen</button>
+      <a id="saveRec" class="btn" hidden>Aufnahme speichern</a>
       <label>Ansicht
         <select id="camView">
           <option value="side" selected>Seite</option>
@@ -44,6 +50,15 @@
           <option value="heavy">Heavy (genau, langsam)</option>
         </select>
       </label>
+      <label>Verfahren
+        <select id="method">
+          <option value="fast" selected>Schnell (abspielen)</option>
+          <option value="exact">Genau (Bild für Bild)</option>
+        </select>
+      </label>
+      <label id="beltWrap">Laufband
+        <input id="belt" type="text" inputmode="decimal" placeholder="km/h" size="5">
+      </label>
       <label>Analyse-Rate
         <select id="rate">
           <option value="30" selected>30 Bilder/s</option>
@@ -51,6 +66,8 @@
         </select>
       </label>
       <button id="analyze" class="btn" disabled>Analysieren</button>
+      <input id="patient" type="text" placeholder="Kürzel (optional)" size="12" title="Erscheint im Bericht. Bitte keine vollen Namen.">
+      <button id="report" class="btn" disabled title="Bericht mit Kennzahlen, Standbildern und Verlauf; am iPad über Teilen als PDF sichern">Bericht (PDF)</button>
       <button id="csv" class="btn" disabled>CSV exportieren</button>
       <button id="export" class="btn" disabled title="Spielt den Ausschnitt ab und speichert ihn mit allen Linien und Winkeln als Video">Clip exportieren</button>
     </div>
@@ -105,6 +122,20 @@
   <section class="chartbox">
     <canvas id="chart"></canvas>
   </section>
+
+  <div id="cam" class="cam" hidden>
+    <div class="camstage">
+      <video id="camVideo" playsinline muted autoplay></video>
+      <canvas id="camGuide"></canvas>
+    </div>
+    <div class="cambar">
+      <button id="camClose" class="btn">Abbrechen</button>
+      <button id="camFlip" class="btn">Kamera wechseln</button>
+      <button id="camRec" class="btn primary">● Aufnahme</button>
+      <span id="camInfo" class="small"></span>
+      <span id="camTip" class="small"></span>
+    </div>
+  </div>
 
   <script type="module" src="app.js"></script>
 </body>
