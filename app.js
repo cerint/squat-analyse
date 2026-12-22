@@ -871,7 +871,7 @@ function drawChart() {
   const padL = 34 * dpr, padB = 18 * dpr, padT = 8 * dpr, t0 = frames[0].t, dur = Math.max(0.1, frames[frames.length - 1].t - t0);
   const X = (t) => padL + (W - padL - 8 * dpr) * ((t - t0) / dur);
   const Y = (a) => padT + (H - padT - padB) * (1 - (Math.max(cfg.min, Math.min(cfg.max, a)) - cfg.min) / (cfg.max - cfg.min));
-  cctx.font = `${10 * dpr}px -apple-system, sans-serif`; cctx.fillStyle = '#8b95a3'; cctx.strokeStyle = '#2a313b'; cctx.lineWidth = 1;
+  cctx.font = `${10 * dpr}px -apple-system, sans-serif`; cctx.fillStyle = '#a39d8f'; cctx.strokeStyle = '#35312c'; cctx.lineWidth = 1;
   for (const a of cfg.ticks) { cctx.beginPath(); cctx.moveTo(padL, Y(a)); cctx.lineTo(W, Y(a)); cctx.stroke(); cctx.fillText(a + cfg.unit, 4 * dpr, Y(a) + 3 * dpr); }
   const stepT = Math.max(1, Math.round(dur / 6));
   for (let t = Math.ceil(t0); t <= t0 + dur; t += stepT) cctx.fillText(t + ' s', X(t) - 6 * dpr, H - 4 * dpr);
