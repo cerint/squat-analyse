@@ -38,3 +38,6 @@ Oder per CLI im Ordner: `npx vercel deploy`.
 - Aufnehmen: Kamera mit Hilfslinien (Hüfthöhe, Mittellinie, Laufweg) und Neigungsanzeige.
 - Ganganalyse: Schrittzeit L/R, Symmetrie-Abweichung, auf dem Laufband Schrittlänge aus Bandgeschwindigkeit × Schrittzeit.
 - Sprung: Sprunghöhe aus der Flugzeit (g·t²/8), Bodenkontaktzeit und RSI (Drop Jump, Hops), Kniewinkel (Seite), Knie nach innen und Landungs-Asymmetrie (Front/Hinten), LSI bei einbeinigen Sprüngen. Zeitlupen-Faktor für verlangsamt gespeicherte Videos.
+- Varianten mit Richtwerten: High Bar, Low Bar, Frontkniebeuge, Air Squat, Kreuzheben konventionell/Sumo.
+- Stangengeschwindigkeit: mittlere und Spitzengeschwindigkeit der Aufwärtsbewegung, Weg, Tempo, Geschwindigkeitsverlust; Maßstab aus der Körpergröße (Unterschenkel ≈ 24,6 % der Körpergröße).
+- Knie-zur-Wand-Test: maximaler Schienbeinwinkel bei Ferse am Boden, je Bein, mit Seitenvergleich.

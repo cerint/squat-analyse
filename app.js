@@ -54,9 +54,21 @@ let fileName = 'video';
 
 let mode = 'squat';            // 'squat' | 'deadlift' | 'gait'
 const camView = () => $('camView').value;
-const frontal = () => mode === 'gait' || camView() !== 'side';
+const frontal = () => mode === 'gait' || (mode !== 'mobility' && camView() !== 'side');
 const J = () => (frontal() ? SETS.frontal : SETS.side);
-const withBar = () => (mode === 'deadlift' || (mode === 'squat' && $('exercise').value === 'bar'));
+// Varianten mit Richtwerten (Orientierung für die Seitenansicht; Rumpfneigung gegen die Senkrechte am tiefsten Punkt bzw. beim Start)
+const VARIANTS = {
+  squat: [['highbar', 'High Bar (Stange auf dem Trapez)'], ['lowbar', 'Low Bar (Stange tiefer auf dem Rücken)'], ['front', 'Frontkniebeuge'], ['air', 'Air Squat (ohne Stange)']],
+  deadlift: [['conv', 'Konventionell'], ['sumo', 'Sumo']],
+};
+const REF = {
+  highbar: { trunk: [25, 45], bar: 20, depth: true }, lowbar: { trunk: [40, 55], bar: 20, depth: true },
+  front: { trunk: [10, 30], bar: 20, depth: true }, air: { trunk: [20, 45], depth: true },
+  conv: { trunk: [45, 65], bar: 25 }, sumo: { trunk: [30, 50], bar: 25 },
+};
+const variantSel = { squat: 'highbar', deadlift: 'conv' };
+const variant = () => (VARIANTS[mode] ? $('exercise').value : null);
+const withBar = () => (mode === 'deadlift' || (mode === 'squat' && $('exercise').value !== 'air'));
 const barKeys = () => (withBar() && !frontal() ? ['bar'] : []);
 const allKeys = () => [...J().joints, ...barKeys()];
 const barTaps = () => barKeys().length > 0;
@@ -117,16 +129,29 @@ function seekTo(t) {
 }
 
 // ---------- Ansicht / Übung ----------
+function syncVariants() {
+  if (VARIANTS[mode] && $('exercise').dataset.mode !== mode) {
+    $('exercise').innerHTML = VARIANTS[mode].map(([v, n]) => `<option value="${v}">${n}</option>`).join('');
+    $('exercise').value = variantSel[mode]; $('exercise').dataset.mode = mode;
+  }
+}
 function applyView() {
   $('sideWrap').style.display = frontal() ? 'none' : '';
-  $('exerciseWrap').style.display = mode === 'squat' ? '' : 'none';
+  $('exerciseWrap').style.display = VARIANTS[mode] ? '' : 'none';
+  syncVariants();
+  $('heightWrap').style.display = ['squat', 'deadlift', 'mobility'].includes(mode) ? '' : 'none';
+  $('ktwWrap').style.display = mode === 'mobility' ? '' : 'none';
   $('beltWrap').style.display = mode === 'gait' ? '' : 'none';
   $('slowWrap').style.display = mode === 'jump' ? '' : 'none';
   $('camView').querySelector('option[value="side"]').disabled = mode === 'gait';
-  $('repsTitle').textContent = mode === 'gait' ? 'Schritte' : mode === 'jump' ? 'Sprünge' : 'Wiederholungen';
+  $('camView').disabled = mode === 'mobility';
+  if (mode === 'mobility') $('camView').value = 'side';
+  $('repsTitle').textContent = mode === 'gait' ? 'Schritte' : mode === 'jump' ? 'Sprünge' : mode === 'mobility' ? 'Ergebnis' : 'Wiederholungen';
   document.querySelectorAll('#tabs .tab').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
   buildPanel();
-  $('legend').innerHTML = mode === 'jump'
+  $('legend').innerHTML = mode === 'mobility'
+    ? 'Knie-zur-Wand-Test: Fuß zur Wand, Knie nach vorn an die Wand, Ferse bleibt am Boden. Gemessen wird der Schienbeinwinkel gegen die Senkrechte (= Dorsalextension im oberen Sprunggelenk). Orientierung: ab etwa 38° normal, 30–38° leicht eingeschränkt, darunter eingeschränkt; Seitenunterschied über 5° auffällig. Abstand Zehen–Wand nur mit eingetragener Körpergröße und nur geschätzt (übliche Grenze etwa 10 cm).<br>Seitlich filmen, das getestete Bein näher zur Kamera, Kamera auf Kniehöhe.'
+    : mode === 'jump'
     ? 'Sprunghöhe aus der Flugzeit: h = g·t²/8 (Flug vom Abheben bis zum Aufsetzen der Füße). Bodenkontaktzeit: vom Aufsetzen bis zum erneuten Abheben, z. B. beim Drop Jump oder bei Hops; RSI = Sprunghöhe (m) / Kontaktzeit (s). '
       + (frontal() ? 'Knie nach innen: Abweichung von der Linie Hüfte–Sprunggelenk (Valgus), max. in den 0,4 s nach der Landung bzw. beim Ausholen. Asymmetrie: Unterschied links/rechts; bei einbeinigen Sprüngen LSI = schwächere/stärkere Seite × 100 % (≥ 90 % gilt meist als symmetrisch). Landung: welcher Fuß zuerst aufsetzt.'
         : 'Kniewinkel: Innenwinkel (180° = gestreckt), tiefster Wert beim Ausholen und nach der Landung. Für Knie nach innen und links/rechts von vorn oder hinten filmen.')
@@ -137,6 +162,8 @@ function applyView() {
     ? 'Beckenneigung: Hüftlinie gegen die Waagerechte. Hüftverschiebung: Hüftmitte gegenüber der Mitte zwischen den Füßen, in % der Standbreite. Knie: Abweichung von der Linie Hüfte–Sprunggelenk (nach innen = Valgus). L/R = linke/rechte Körperseite der Person.<br>Kamera auf Hüfthöhe, gerade von vorn bzw. hinten.<br>Korrigieren: „Punkte bearbeiten“. Ohne KI: „Manuell setzen“, dann „Ab hier verfolgen“.'
     : 'Kniewinkel und Hüftwinkel: Innenwinkel, 180° = gestreckt. Rumpf- und Schienbeinneigung: gegen die Bildsenkrechte.<br>'
       + (mode === 'deadlift' ? 'Kreuzheben: Eine Wiederholung reicht vom Boden bis zum Lockout; angezeigt wird die Startposition (tiefster Punkt).<br>' : '')
+      + (REF[variant()] ? `Richtwerte für ${VARIANTS[mode].find(([v]) => v === variant())[1]}: Rumpfneigung ${REF[variant()].trunk[0]}–${REF[variant()].trunk[1]}°${REF[variant()].depth ? ', Hüfte mindestens auf Kniehöhe' : ''}${REF[variant()].bar ? `, Stange höchstens ${REF[variant()].bar} % US vor/hinter dem Mittelfuß` : ''}. Das sind grobe Orientierungswerte; Hebelverhältnisse verschieben sie.<br>` : '')
+      + (barTaps() ? 'Stangengeschwindigkeit: mittlere Geschwindigkeit der Aufwärtsbewegung (m/s); braucht Stangenpunkt und Körpergröße. Geschwindigkeitsverlust = Abfall von der schnellsten zur letzten Wiederholung (Ermüdung).<br>' : '')
       + (barTaps() ? 'Stange: vor der Analyse auf die Mitte des Stangenendes tippen. Abstand zum Mittelfuß in % der Unterschenkellänge (US), + = vor dem Mittelfuß.<br>' : '')
       + 'Kamera auf Hüfthöhe, senkrecht zur Seite.<br>Korrigieren: „Punkte bearbeiten“. Ohne KI: „Manuell setzen“, dann „Ab hier verfolgen“.';
 }
@@ -147,19 +174,23 @@ $('camView').addEventListener('change', () => {
 });
 document.querySelectorAll('#tabs .tab').forEach((b) => b.addEventListener('click', () => {
   if (b.dataset.mode === mode || analyzing || exporting) return;
-  const wasFrontal = frontal();
+  const wasFrontal = frontal(), prevMode = mode;
   mode = b.dataset.mode;
+  syncVariants();
   if (mode === 'gait' && camView() === 'side') $('camView').value = 'front';
   if (mode === 'gait' && +$('rate').value < 30) $('rate').value = '30';
   if (mode === 'jump' && +$('rate').value < 60) $('rate').value = '60';
   if (manualMode && wasFrontal !== frontal()) { resetAnalysis(); setStatus('Ansicht geändert: bitte Punkte neu setzen.'); }
-  else if (frames.length) { if (wasFrontal !== frontal()) { edits = {}; buildBase(); } recompute(); }
+  else if (frames.length) { if (wasFrontal !== frontal() || mode === 'mobility' || prevMode === 'mobility') { edits = {}; if (!manualMode) chooseSide(); buildBase(); } recompute(); }
   if (!barTaps()) barSeed = null;
   applyView(); if (vw && !frames.length) startHint(); render();
 }));
+$('ktwLeg').addEventListener('change', () => { if (frames.length && !manualMode) { chooseSide(); buildBase(); edits = {}; recompute(); render(); } });
+$('height').addEventListener('change', () => { if (frames.length) { recompute(); render(); } });
 $('slow').addEventListener('change', () => { if (frames.length) { recompute(); render(); } });
 $('belt').addEventListener('change', () => { if (frames.length && mode === 'gait') { recompute(); render(); } });
 $('exercise').addEventListener('change', () => {
+  if (VARIANTS[mode]) variantSel[mode] = $('exercise').value;
   if (!barTaps()) barSeed = null;
   applyView(); if (vw && !frames.length) startHint();
   if (frames.length) recompute();
@@ -396,6 +427,7 @@ function smooth() {
 }
 
 function chooseSide() {
+  if (mode === 'mobility') { side = $('ktwLeg').value; return; }
   const pick = $('side').value;
   if (pick !== 'auto') { side = pick; return; }
   const score = (s) => frames.reduce((a, f) => a + (f.lm ? ['knee', 'ank', 'heel', 'toe'].reduce((b, k) => b + f.lm[IDX[s][k]][2], 0) : 0), 0);
@@ -680,6 +712,8 @@ const depthTxt = (d) => (d > 0.05 ? 'Hüfte unter Knie' : d < -0.05 ? 'über Par
 
 const phaseTxt = (m) => (m.air == null ? '–' : m.air ? 'Flug' : 'Boden');
 function panelRows() {
+  if (mode === 'mobility') return [['Schienbeinwinkel', (m) => deg(m.shank)], ['Kniewinkel', (m) => deg(m.knee)],
+    ['Ferse', (m) => (m.heelLift == null ? '–' : m.heelLift < 0.04 ? 'am Boden' : 'abgehoben')]];
   if (mode === 'jump') return frontal() ? [
     ['Knie links', (m) => valgTxt(m.valgL)], ['Knie rechts', (m) => valgTxt(m.valgR)],
     ['Beckenneigung', (m) => sidedTilt(m.pelvis)], ['Phase', phaseTxt],
@@ -717,6 +751,7 @@ function findReps() {
   reps = []; gait = { text: '' };
   if (mode === 'gait') return findSteps();
   if (mode === 'jump') return findJumps();
+  if (mode === 'mobility') return findKneeToWall();
   const [START, END, MIN] = frontal() ? [15, 8, 20] : mode === 'deadlift' ? [50, 30, 60] : [40, 25, 60];
   let state = 'top', start = 0, maxI = -1;
   metrics.forEach((m, i) => {
@@ -734,6 +769,18 @@ function findReps() {
   }
   if (!reps.length) { box.textContent = frames.length ? 'Keine vollständige Wiederholung erkannt.' : 'Noch keine Analyse.'; return; }
   box.innerHTML = '';
+  const vel = frontal() ? null : barVelocity();
+  const ref = REF[variant()];
+  if (vel && vel.reps.some(Boolean)) {
+    const ok = vel.reps.filter(Boolean), best = Math.max(...ok.map((v) => v.mcv)), lastV = ok[ok.length - 1].mcv;
+    const p = document.createElement('p'); p.className = 'summary';
+    p.textContent = `Stangengeschwindigkeit (konzentrisch): beste ${best.toFixed(2)} m/s · letzte ${lastV.toFixed(2)} m/s`
+      + (ok.length > 1 ? ` · Geschwindigkeitsverlust ${((1 - lastV / best) * 100).toFixed(0)} %` : '')
+      + (vel.scaleNote ? ` · ${vel.scaleNote}` : '');
+    box.appendChild(p);
+  } else if (vel && vel.missing) {
+    const p = document.createElement('p'); p.className = 'summary'; p.textContent = vel.missing; box.appendChild(p);
+  }
   reps.forEach((r, k) => {
     const m = metrics[r.bottom], span = metrics.slice(r.start, r.end + 1).filter(Boolean);
     const maxAbs = (key) => span.reduce((a, x) => (Math.abs(x[key]) > Math.abs(a) ? x[key] : a), 0);
@@ -742,11 +789,23 @@ function findReps() {
     if (frontal()) {
       txt = `Tiefe ${(m.drop * 100).toFixed(0)} % · Becken max. ${sidedTilt(maxAbs('pelvis'))} · Hüfte max. ${shiftTxt(maxAbs('shift'))}`
         + ` · Knie innen max. L ${maxPos('valgL').toFixed(0)}° / R ${maxPos('valgR').toFixed(0)}°`;
+      const vk = Math.max(maxPos('valgL'), maxPos('valgR')), hs = Math.abs(maxAbs('shift'));
+      txt += ` · Richtwerte: Knie innen ≤ 5° ${vk <= 5 ? '✓' : '✗'}, Hüftverschiebung ≤ 10 % ${hs <= 10 ? '✓' : '✗'}`;
     } else {
       const offs = span.filter((x) => x.barOffset != null).map((x) => x.barOffset);
       txt = (mode === 'deadlift' ? 'Start: ' : '') + `Knie ${m.knee.toFixed(0)}° · Hüfte ${m.hip.toFixed(0)}° · Rumpf ${m.trunk.toFixed(0)}°`
         + (mode === 'squat' ? ` · ${depthTxt(m.depth)}` : '')
         + (offs.length ? ` · Stange max. ${fmtBar(Math.max(...offs.map(Math.abs)), false)} vom Mittelfuß` : '');
+      const v = vel && vel.reps[k];
+      if (v) txt += ` · ${v.mcv.toFixed(2)} m/s (Spitze ${v.peak.toFixed(2)}) · ${v.rom.toFixed(0)} cm Weg · hoch ${v.conc.toFixed(1)} s`
+        + (v.ecc != null ? ` / runter ${v.ecc.toFixed(1)} s` : '');
+      if (ref) {
+        const chk = [];
+        chk.push(`Rumpf ${ref.trunk[0]}–${ref.trunk[1]}° ${m.trunk >= ref.trunk[0] - 0.5 && m.trunk <= ref.trunk[1] + 0.5 ? '✓' : '✗'}`);
+        if (ref.depth) chk.push(`Tiefe ${m.depth >= -0.05 ? '✓' : '✗'}`);
+        if (ref.bar && offs.length) chk.push(`Stange ≤ ${ref.bar} % US vom Mittelfuß ${Math.max(...offs.map(Math.abs)) <= ref.bar ? '✓' : '✗'}`);
+        txt += ` · Richtwerte: ${chk.join(', ')}`;
+      }
     }
     const d = document.createElement('div');
     d.textContent = `#${k + 1} @ ${frames[r.bottom].t.toFixed(2)} s · ${txt}`;
@@ -837,6 +896,98 @@ function gaitTiming(ev) {
     out.text += ` · Schrittlänge (berechnet aus ${kmh} km/h × Schrittzeit) L ${(out.lenL * 100).toFixed(0)} cm / R ${(out.lenR * 100).toFixed(0)} cm`;
   }
   return out;
+}
+
+// ---------- Maßstab und Stangengeschwindigkeit ----------
+// Maßstab aus der Körpergröße: Unterschenkel (Knie–Sprunggelenk) ≈ 24,6 % der Körpergröße (anthropometrische Mittelwerte).
+function pxPerMeter() {
+  const H = parseFloat(String($('height').value).replace(',', '.'));
+  if (!(H > 100 && H < 230)) return null;
+  const sh = frames.map((_, i) => { const k = px(pos(i, 'knee')), a = px(pos(i, 'ank')); return k && a ? Math.hypot(k.x - a.x, k.y - a.y) : null; });
+  const med = pct(sh, 0.5);
+  return med ? med / (0.246 * H / 100) : null;
+}
+function barVelocity() {
+  if (!barKeys().length) return null;
+  const ppm = pxPerMeter();
+  if (!ppm) return { reps: [], missing: 'Für die Stangengeschwindigkeit unter „Einstellungen“ die Körpergröße eintragen.' };
+  const n = frames.length, y = frames.map((_, i) => { const b = px(pos(i, 'bar')); return b ? b.y : null; });
+  if (y.filter((v) => v != null).length < n * 0.5) return { reps: [], missing: 'Stangenpunkt fehlt: vor der Analyse auf die Mitte des Stangenendes tippen.' };
+  // Geglättete Geschwindigkeit (nach oben positiv) in m/s
+  const v = y.map((_, i) => {
+    const a = Math.max(0, i - 2), b = Math.min(n - 1, i + 2);
+    if (y[a] == null || y[b] == null) return null;
+    return (y[a] - y[b]) / ppm / (frames[b].t - frames[a].t);
+  });
+  const out = reps.map((r) => {
+    if (y[r.bottom] == null) return null;
+    const lim = Math.min(n - 1, r.end + Math.round(rate));
+    let top = r.bottom;
+    for (let i = r.bottom; i <= lim; i++) if (y[i] != null && y[i] < y[top]) top = i;
+    const rom = (y[r.bottom] - y[top]) / ppm;
+    if (rom < 0.1) return null;
+    // Ende der konzentrischen Phase: 98 % des Weges erreicht
+    let end = top;
+    for (let i = r.bottom; i <= top; i++) if (y[i] != null && (y[r.bottom] - y[i]) / ppm >= 0.98 * rom) { end = i; break; }
+    // Beginn: Stange bewegt sich nach dem tiefsten Punkt sichtbar nach oben
+    let beg = r.bottom;
+    for (let i = r.bottom; i < end; i++) if (v[i] != null && v[i] > 0.05) { beg = Math.max(r.bottom, i - 1); break; }
+    const conc = frames[end].t - frames[beg].t;
+    if (conc <= 0) return null;
+    const vs = v.slice(beg, end + 1).filter((x) => x != null);
+    // Exzentrisch (nur Kniebeuge): vom Start der Wiederholung bis zum tiefsten Punkt
+    let ecc = null;
+    if (mode === 'squat') { let st = r.start; for (let i = r.start; i >= Math.max(0, r.start - 2 * rate); i--) { if (y[i] != null && v[i] != null && v[i] > -0.05) { st = i; break; } } ecc = frames[r.bottom].t - frames[st].t; }
+    return { mcv: (y[beg] - y[end]) / ppm / conc, peak: Math.max(...vs), rom: rom * 100, conc, ecc };
+  });
+  return { reps: out, scaleNote: 'Maßstab aus Körpergröße geschätzt' };
+}
+
+// ---------- Knie-zur-Wand-Test (Sprunggelenk-Beweglichkeit) ----------
+// Schienbeinwinkel gegen die Senkrechte, während die Ferse am Boden bleibt. Ergebnis je Bein wird für den Seitenvergleich gemerkt.
+const ktwResult = { left: null, right: null };
+function findKneeToWall() {
+  const box = $('reps'), n = frames.length;
+  const heelY = frames.map((_, i) => { const h = px(pos(i, 'heel')); return h ? h.y : null; });
+  const ground = pct(heelY, 0.9);
+  const shankPx = pct(frames.map((_, i) => { const k = px(pos(i, 'knee')), a = px(pos(i, 'ank')); return k && a ? Math.hypot(k.x - a.x, k.y - a.y) : null; }), 0.5) || 1;
+  let best = -1, bestLift = -1;
+  metrics.forEach((m, i) => {
+    if (!m) return;
+    m.heelLift = ground != null && heelY[i] != null ? Math.max(0, (ground - heelY[i]) / shankPx) : null;
+    const down = m.heelLift == null || m.heelLift < 0.04;
+    if (down && (best < 0 || m.shank > metrics[best].shank)) best = i;
+    if (!down && (bestLift < 0 || m.shank > metrics[bestLift].shank)) bestLift = i;
+  });
+  if (best < 0) { box.textContent = frames.length ? 'Kein auswertbares Bild gefunden.' : 'Noch keine Analyse.'; return; }
+  const m = metrics[best];
+  const ppm = pxPerMeter();
+  const toe = px(pos(best, 'toe')), knee = px(pos(best, 'knee'));
+  // Abstand Zehenspitze–Wand ≈ waagerechter Abstand Zehen → Knievorderseite (Kniegelenk + ca. 5 cm)
+  const dist = ppm && toe && knee ? Math.max(0, (Math.abs(knee.x - toe.x) / ppm + (Math.sign(knee.x - toe.x) === m.facing ? 0.05 : -0.05)) * 100) : null;
+  ktwResult[side] = { angle: m.shank, dist, t: frames[best].t };
+  reps = [{ start: best, end: best, bottom: best }];
+  const verdict = (a) => (a >= 38 ? 'normal' : a >= 30 ? 'leicht eingeschränkt' : 'eingeschränkt');
+  box.innerHTML = '';
+  const p = document.createElement('p'); p.className = 'summary';
+  p.textContent = `${side === 'left' ? 'Links' : 'Rechts'}: Schienbeinwinkel max. ${m.shank.toFixed(0)}° (${verdict(m.shank)})`
+    + (dist != null ? ` · Abstand Zehen–Wand ca. ${dist.toFixed(0)} cm (geschätzt)` : '')
+    + (bestLift >= 0 && metrics[bestLift].shank > m.shank + 2 ? ` · mit abgehobener Ferse wären es ${metrics[bestLift].shank.toFixed(0)}°, zählt nicht` : '');
+  box.appendChild(p);
+  const L = ktwResult.left, Rr = ktwResult.right;
+  if (L && Rr) {
+    const q = document.createElement('p'); q.className = 'summary';
+    q.textContent = `Seitenvergleich: links ${L.angle.toFixed(0)}° / rechts ${Rr.angle.toFixed(0)}° · Unterschied ${Math.abs(L.angle - Rr.angle).toFixed(0)}°`
+      + (L.dist != null && Rr.dist != null ? ` (${Math.abs(L.dist - Rr.dist).toFixed(0)} cm)` : '') + (Math.abs(L.angle - Rr.angle) > 5 ? ' · auffällig (> 5°)' : ' · symmetrisch');
+    box.appendChild(q);
+  } else {
+    const q = document.createElement('p'); q.className = 'legend';
+    q.textContent = `Für den Seitenvergleich anschließend das ${side === 'left' ? 'rechte' : 'linke'} Bein filmen, unter „Einstellungen“ das Bein umstellen und analysieren. Das Ergebnis dieses Beins bleibt gespeichert.`;
+    box.appendChild(q);
+  }
+  const d = document.createElement('div'); d.textContent = `Bestes Bild @ ${frames[best].t.toFixed(2)} s · Ferse am Boden`;
+  d.addEventListener('click', async () => { video.pause(); await seekTo(frames[best].t); render(); });
+  box.appendChild(d);
 }
 
 // ---------- Sprünge ----------
@@ -1280,14 +1431,15 @@ async function makeReport() {
   }
   await seekTo(back); render();
   const chartImg = chart.toDataURL('image/png');
-  const title = { squat: 'Kniebeuge', deadlift: 'Kreuzheben', gait: 'Ganganalyse', jump: 'Sprunganalyse' }[mode];
+  const title = { squat: 'Kniebeuge', deadlift: 'Kreuzheben', gait: 'Ganganalyse', jump: 'Sprunganalyse', mobility: 'Knie-zur-Wand-Test' }[mode]
+    + (VARIANTS[mode] ? ` – ${VARIANTS[mode].find(([v]) => v === variant())[1]}` : '');
   const viewName = { side: 'Seite', front: 'von vorn', back: 'von hinten' }[camView()];
   const who = $('patient').value.trim();
   const items = [...$('reps').children];
   const summary = items.filter((e) => e.tagName === 'P').map((e) => `<p class="sum">${esc(e.textContent)}</p>`).join('')
     || (items.length ? '' : `<p>${esc($('reps').textContent)}</p>`);
   const list = items.filter((e) => e.tagName === 'DIV').map((e) => `<li>${esc(e.textContent)}</li>`).join('');
-  const label = mode === 'gait' ? 'Schritt' : mode === 'jump' ? 'Sprung' : 'Wiederholung';
+  const label = mode === 'gait' ? 'Schritt' : mode === 'jump' ? 'Sprung' : mode === 'mobility' ? 'Messung' : 'Wiederholung';
   const html = `<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><title>${esc(title)} – Bericht</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="${new URL('fonts/fonts.css', location.href).href}">
@@ -1422,6 +1574,7 @@ function enable() {
   $('edit').disabled = !frames.length;
   $('csv').disabled = !frames.length;
   $('report').disabled = !frames.length;
+  $('camView').disabled = mode === 'mobility';
   updateEditInfo();
 }
 function setStatus(t) { $('status').textContent = t; }

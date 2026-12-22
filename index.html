@@ -23,6 +23,7 @@
       <button class="tab" data-mode="deadlift">Kreuzheben</button>
       <button class="tab" data-mode="gait">Ganganalyse</button>
       <button class="tab" data-mode="jump">Sprung</button>
+      <button class="tab" data-mode="mobility">Knie zur Wand</button>
     </nav>
     <div class="controls">
       <div class="row main-row">
@@ -44,11 +45,17 @@
       <details class="settings" id="settings">
         <summary>Einstellungen</summary>
         <div class="row">
-          <label class="field" id="exerciseWrap">Übung
-            <select id="exercise">
-              <option value="bar" selected>Kniebeuge mit Stange</option>
-              <option value="air">Air Squat (ohne Stange)</option>
+          <label class="field" id="exerciseWrap">Variante
+            <select id="exercise"></select>
+          </label>
+          <label class="field" id="ktwWrap">Getestetes Bein
+            <select id="ktwLeg">
+              <option value="left" selected>links</option>
+              <option value="right">rechts</option>
             </select>
+          </label>
+          <label class="field" id="heightWrap" title="Für Stangengeschwindigkeit und Abstände in cm">Körpergröße
+            <input id="height" type="text" inputmode="numeric" placeholder="cm" size="4">
           </label>
           <label class="field" id="sideWrap">Körperseite
             <select id="side">
