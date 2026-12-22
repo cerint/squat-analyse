@@ -4,12 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <title>Squat Analyse – Prototyp</title>
+  <title>Bewegungsanalyse – Prototyp</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header>
-    <h1>Squat Analyse <span class="tag">Prototyp</span></h1>
+    <h1>Bewegungsanalyse <span class="tag">Prototyp</span></h1>
+    <nav class="tabs" id="tabs">
+      <button class="tab active" data-mode="squat">Kniebeuge</button>
+      <button class="tab" data-mode="deadlift">Kreuzheben</button>
+      <button class="tab" data-mode="gait">Ganganalyse</button>
+    </nav>
     <div class="controls">
       <label class="btn primary">
         Video wählen
@@ -22,7 +27,7 @@
           <option value="back">Hinten (von hinten)</option>
         </select>
       </label>
-      <label>Übung
+      <label id="exerciseWrap">Übung
         <select id="exercise">
           <option value="bar" selected>Kniebeuge mit Stange</option>
           <option value="air">Air Squat (ohne Stange)</option>
@@ -87,7 +92,7 @@
       <div class="progress"><div id="bar"></div></div>
       <h2>Aktuelles Bild</h2>
       <table id="now"></table>
-      <h2>Wiederholungen</h2>
+      <h2 id="repsTitle">Wiederholungen</h2>
       <div id="reps" class="reps">Noch keine Analyse.</div>
       <p class="legend" id="legend"></p>
     </aside>

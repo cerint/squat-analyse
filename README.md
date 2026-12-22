@@ -1,4 +1,4 @@
-# Squat Analyse – Web-Prototyp
+# Bewegungsanalyse (Kniebeuge, Kreuzheben, Ganganalyse)
 
 Statische Web-App (kein Build, kein Server-Code). Die Pose-Erkennung (Google MediaPipe Pose Landmarker, Apache 2.0)
 läuft per WebAssembly/WebGL komplett im Browser auf dem Gerät. Videos verlassen das iPad nicht.
@@ -6,6 +6,7 @@ läuft per WebAssembly/WebGL komplett im Browser auf dem Gerät. Videos verlasse
 ## Funktionen
 - Video wählen oder aufnehmen (iPad: „Video wählen“ bietet auch die Kamera an)
 - Skelett der kameranahen Körperseite, Knie-, Hüft-, Rumpf- und Schienbeinwinkel pro Bild
+- Tabs: Kniebeuge, Kreuzheben (Seite/Front/Hinten) und Ganganalyse (Front/Hinten, Person läuft auf die Kamera zu oder weg: Becken, Rumpf, Knie, Spurbreite, Schritte, Kadenz)
 - Ansicht Seite, Front oder Hinten; Übung mit Stange oder Air Squat
 - Video zuschneiden (Start/Ende) und Ausschnitt mit Overlay als Clip exportieren
 - Mitte des Stangenendes antippen → Stangenweg und Abstand zum Mittelfuß (in % der Unterschenkellänge)

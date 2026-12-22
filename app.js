@@ -52,10 +52,12 @@ let analyzing = false, editMode = false, manualMode = false, exporting = false;
 let trimA = 0, trimB = 0;      // Zuschnitt in Sekunden
 let fileName = 'video';
 
+let mode = 'squat';            // 'squat' | 'deadlift' | 'gait'
 const camView = () => $('camView').value;
-const frontal = () => camView() !== 'side';
+const frontal = () => mode === 'gait' || camView() !== 'side';
 const J = () => (frontal() ? SETS.frontal : SETS.side);
-const barKeys = () => ($('exercise').value === 'bar' && !frontal() ? ['bar'] : []);
+const withBar = () => (mode === 'deadlift' || (mode === 'squat' && $('exercise').value === 'bar'));
+const barKeys = () => (withBar() && !frontal() ? ['bar'] : []);
 const allKeys = () => [...J().joints, ...barKeys()];
 const barTaps = () => barKeys().length > 0;
 
@@ -84,7 +86,8 @@ $('file').addEventListener('change', async (e) => {
 });
 
 function startHint() {
-  const cut = 'Optional zuerst zuschneiden („Start hier“ / „Ende hier“). ';
+  const cut = (mode === 'gait' ? 'Kamera fest auf Hüfthöhe, Person läuft gerade auf sie zu oder von ihr weg. ' : '')
+    + 'Optional zuerst zuschneiden („Start hier“ / „Ende hier“). ';
   setHint(barTaps()
     ? cut + 'Für den Stangenweg auf die Mitte des Stangenendes tippen. Dann „Analysieren“ (KI) oder „Manuell setzen“.'
     : cut + 'Dann „Analysieren“ (KI) oder „Manuell setzen“.');
@@ -109,10 +112,17 @@ function seekTo(t) {
 // ---------- Ansicht / Übung ----------
 function applyView() {
   $('sideWrap').style.display = frontal() ? 'none' : '';
+  $('exerciseWrap').style.display = mode === 'squat' ? '' : 'none';
+  $('camView').querySelector('option[value="side"]').disabled = mode === 'gait';
+  $('repsTitle').textContent = mode === 'gait' ? 'Schritte' : 'Wiederholungen';
+  document.querySelectorAll('#tabs .tab').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
   buildPanel();
-  $('legend').innerHTML = frontal()
+  $('legend').innerHTML = mode === 'gait'
+    ? 'Beckenneigung: Hüftlinie gegen die Waagerechte (beim Gehen sinkt normal die Seite des Schwungbeins etwas ab). Rumpf: seitliche Neigung Schultermitte gegen Hüftmitte. Knie: Abweichung von der Linie Hüfte–Sprunggelenk (nach innen = Valgus). Spurbreite: Abstand der Sprunggelenke in % der Hüftbreite. Ein Schritt wird gezählt, wenn der vordere Fuß wechselt.<br>Kamera fest auf Hüfthöhe, Person läuft gerade auf die Kamera zu (Front) oder von ihr weg (Hinten). Am besten „30 Bilder/s“.<br>Manuelles Verfolgen klappt beim Gehen schlecht, weil die Person im Bild größer bzw. kleiner wird. Lieber KI-Analyse und einzelne Punkte korrigieren.'
+    : frontal()
     ? 'Beckenneigung: Hüftlinie gegen die Waagerechte. Hüftverschiebung: Hüftmitte gegenüber der Mitte zwischen den Füßen, in % der Standbreite. Knie: Abweichung von der Linie Hüfte–Sprunggelenk (nach innen = Valgus). L/R = linke/rechte Körperseite der Person.<br>Kamera auf Hüfthöhe, gerade von vorn bzw. hinten.<br>Korrigieren: „Punkte bearbeiten“. Ohne KI: „Manuell setzen“, dann „Ab hier verfolgen“.'
     : 'Kniewinkel und Hüftwinkel: Innenwinkel, 180° = gestreckt. Rumpf- und Schienbeinneigung: gegen die Bildsenkrechte.<br>'
+      + (mode === 'deadlift' ? 'Kreuzheben: Eine Wiederholung reicht vom Boden bis zum Lockout; angezeigt wird die Startposition (tiefster Punkt).<br>' : '')
       + (barTaps() ? 'Stange: vor der Analyse auf die Mitte des Stangenendes tippen. Abstand zum Mittelfuß in % der Unterschenkellänge (US), + = vor dem Mittelfuß.<br>' : '')
       + 'Kamera auf Hüfthöhe, senkrecht zur Seite.<br>Korrigieren: „Punkte bearbeiten“. Ohne KI: „Manuell setzen“, dann „Ab hier verfolgen“.';
 }
@@ -121,6 +131,17 @@ $('camView').addEventListener('change', () => {
   else if (frames.length) { edits = {}; buildBase(); recompute(); }
   applyView(); if (vw && !frames.length) startHint(); render();
 });
+document.querySelectorAll('#tabs .tab').forEach((b) => b.addEventListener('click', () => {
+  if (b.dataset.mode === mode || analyzing || exporting) return;
+  const wasFrontal = frontal();
+  mode = b.dataset.mode;
+  if (mode === 'gait' && camView() === 'side') $('camView').value = 'front';
+  if (mode === 'gait' && +$('rate').value < 30) $('rate').value = '30';
+  if (manualMode && wasFrontal !== frontal()) { resetAnalysis(); setStatus('Ansicht geändert: bitte Punkte neu setzen.'); }
+  else if (frames.length) { if (wasFrontal !== frontal()) { edits = {}; buildBase(); } recompute(); }
+  if (!barTaps()) barSeed = null;
+  applyView(); if (vw && !frames.length) startHint(); render();
+}));
 $('exercise').addEventListener('change', () => {
   if (!barTaps()) barSeed = null;
   applyView(); if (vw && !frames.length) startHint();
@@ -482,7 +503,7 @@ function sideMetrics() {
     };
     const bar = barKeys().length ? px(pos(i, 'bar')) : null;
     if (bar) m.barOffset = (bar.x - midfootX) * m.facing / Math.hypot(knee.x - ank.x, knee.y - ank.y) * 100; // + = vor dem Mittelfuß
-    m.signal = 180 - m.knee; // für die Wiederholungserkennung: größer = tiefer
+    m.signal = mode === 'deadlift' ? 180 - m.hip : 180 - m.knee; // für die Wiederholungserkennung: größer = tiefer
     return m;
   });
 }
@@ -510,6 +531,10 @@ function frontalMetrics() {
       valgL: valg(P.hipL, P.kneeL, P.ankL, -toLeft),
       valgR: valg(P.hipR, P.kneeR, P.ankR, toLeft),
       height: ankM.y - hipM.y, hipM, ankM,
+      // Gang: seitliche Rumpfneigung (+ = zur linken Körperseite), Spurbreite, welcher Fuß tiefer im Bild steht
+      trunk: Math.atan2((mid(P.shL, P.shR).x - hipM.x) * toLeft, hipM.y - mid(P.shL, P.shR).y) * 180 / Math.PI,
+      width: stance / (Math.abs(P.hipL.x - P.hipR.x) || 1) * 100,
+      ankDiff: (P.ankL.y - P.ankR.y) / ((Math.hypot(P.hipL.x - P.ankL.x, P.hipL.y - P.ankL.y) + Math.hypot(P.hipR.x - P.ankR.x, P.hipR.y - P.ankR.y)) / 2 || 1),
     };
   });
   const stand = Math.max(...out.filter(Boolean).map((m) => m.height), 1);
@@ -532,16 +557,26 @@ const sidedTilt = (v) => (Math.abs(v) < 1 ? 'gerade' : `${Math.abs(v).toFixed(0)
 const shiftTxt = (v) => (Math.abs(v) < 2 ? 'mittig' : `${Math.abs(v).toFixed(0)} % nach ${v > 0 ? 'links' : 'rechts'}`);
 const valgTxt = (v) => (Math.abs(v) < 2 ? 'gerade' : `${Math.abs(v).toFixed(0)}° nach ${v > 0 ? 'innen' : 'außen'}`);
 const fmtBar = (v, sign = true) => `${sign && v >= 0 ? '+' : ''}${v.toFixed(0)} % US`;
+const leanTxt = (v) => (Math.abs(v) < 1 ? 'gerade' : `${Math.abs(v).toFixed(0)}° nach ${v > 0 ? 'links' : 'rechts'}`);
+// Front (Person kommt auf die Kamera zu): vorderer Fuß steht tiefer im Bild; von hinten umgekehrt
+const leadLeft = (d) => (camView() === 'back' ? d < 0 : d > 0);
+const leadTxt = (m) => (Math.abs(m.ankDiff) < 0.03 ? 'Füße nebeneinander' : leadLeft(m.ankDiff) ? 'links' : 'rechts');
 const depthTxt = (d) => (d > 0.05 ? 'Hüfte unter Knie' : d < -0.05 ? 'über Parallel' : 'etwa parallel');
 
 function panelRows() {
+  if (mode === 'gait') return [
+    ['Beckenneigung', (m) => sidedTilt(m.pelvis)], ['Rumpf seitlich', (m) => leanTxt(m.trunk)],
+    ['Knie links', (m) => valgTxt(m.valgL)], ['Knie rechts', (m) => valgTxt(m.valgR)],
+    ['Spurbreite', (m) => `${m.width.toFixed(0)} % Hüftbreite`], ['Vorderer Fuß', (m) => leadTxt(m)],
+  ];
   if (frontal()) return [
     ['Beckenneigung', (m) => sidedTilt(m.pelvis)], ['Hüftverschiebung', (m) => shiftTxt(m.shift)],
     ['Knie links', (m) => valgTxt(m.valgL)], ['Knie rechts', (m) => valgTxt(m.valgR)],
     ['Schulterneigung', (m) => sidedTilt(m.shTilt)], ['Tiefe (Hüfte gesunken)', (m) => `${(m.drop * 100).toFixed(0)} % Beinlänge`],
   ];
   const rows = [['Kniewinkel', (m) => deg(m.knee)], ['Hüftwinkel', (m) => deg(m.hip)], ['Rumpfneigung', (m) => deg(m.trunk)],
-    ['Schienbeinneigung', (m) => deg(m.shank)], ['Tiefe', (m) => depthTxt(m.depth)]];
+    ['Schienbeinneigung', (m) => deg(m.shank)]];
+  if (mode === 'squat') rows.push(['Tiefe', (m) => depthTxt(m.depth)]);
   if (barKeys().length) rows.push(['Stange ↔ Mittelfuß', (m) => (m.barOffset != null ? fmtBar(m.barOffset) : '–')]);
   return rows;
 }
@@ -560,7 +595,8 @@ function updatePanel(m) { if (!plausible) m = null; panelRows().forEach(([, fn],
 let reps = [];
 function findReps() {
   reps = [];
-  const [START, END, MIN] = frontal() ? [15, 8, 20] : [40, 25, 60];
+  if (mode === 'gait') return findSteps();
+  const [START, END, MIN] = frontal() ? [15, 8, 20] : mode === 'deadlift' ? [50, 30, 60] : [40, 25, 60];
   let state = 'top', start = 0, maxI = -1;
   metrics.forEach((m, i) => {
     if (!m) return;
@@ -587,11 +623,56 @@ function findReps() {
         + ` · Knie innen max. L ${maxPos('valgL').toFixed(0)}° / R ${maxPos('valgR').toFixed(0)}°`;
     } else {
       const offs = span.filter((x) => x.barOffset != null).map((x) => x.barOffset);
-      txt = `Knie ${m.knee.toFixed(0)}° · Hüfte ${m.hip.toFixed(0)}° · Rumpf ${m.trunk.toFixed(0)}° · ${depthTxt(m.depth)}`
+      txt = (mode === 'deadlift' ? 'Start: ' : '') + `Knie ${m.knee.toFixed(0)}° · Hüfte ${m.hip.toFixed(0)}° · Rumpf ${m.trunk.toFixed(0)}°`
+        + (mode === 'squat' ? ` · ${depthTxt(m.depth)}` : '')
         + (offs.length ? ` · Stange max. ${fmtBar(Math.max(...offs.map(Math.abs)), false)} vom Mittelfuß` : '');
     }
     const d = document.createElement('div');
     d.textContent = `#${k + 1} @ ${frames[r.bottom].t.toFixed(2)} s · ${txt}`;
+    d.addEventListener('click', async () => { video.pause(); await seekTo(frames[r.bottom].t); render(); });
+    box.appendChild(d);
+  });
+}
+
+// ---------- Schritte (Ganganalyse) ----------
+// Ein Schritt = Wechsel des vorderen Fußes (Sprunggelenk tiefer bzw. höher im Bild), mit Hysterese.
+function findSteps() {
+  const box = $('reps');
+  if (!plausible) { box.textContent = 'Das Video sieht nicht nach Front- oder Rückansicht aus. Bitte Ansicht prüfen oder die Punkte korrigieren.'; return; }
+  const H = 0.04;
+  let sign = 0, peak = -1;
+  const ev = [];
+  metrics.forEach((m, i) => {
+    if (!m) return;
+    const s = m.ankDiff > H ? 1 : m.ankDiff < -H ? -1 : 0;
+    if (s && s !== sign) { if (peak >= 0) ev.push(peak); sign = s; peak = i; }
+    else if (s && s === sign && Math.abs(m.ankDiff) > Math.abs(metrics[peak].ankDiff)) peak = i;
+  });
+  if (peak >= 0 && sign) ev.push(peak);
+  // Fenster je Schritt: von der Mitte zum vorherigen bis zur Mitte zum nächsten Schritt
+  reps = ev.map((b, k) => ({ bottom: b, start: k ? Math.round((ev[k - 1] + b) / 2) : Math.max(0, b - rate / 2),
+    end: k < ev.length - 1 ? Math.round((b + ev[k + 1]) / 2) : Math.min(metrics.length - 1, b + rate / 2) }));
+  if (!reps.length) { box.textContent = frames.length ? 'Keine Schritte erkannt.' : 'Noch keine Analyse.'; return; }
+  const all = metrics.filter(Boolean);
+  const maxDir = (key, dir) => Math.max(0, ...all.map((x) => x[key] * dir));
+  const avg = (key) => all.reduce((a, x) => a + x[key], 0) / all.length;
+  const dur = frames[ev[ev.length - 1]].t - frames[ev[0]].t;
+  const cad = ev.length > 1 && dur > 0 ? `${((ev.length - 1) / dur * 60).toFixed(0)} Schritte/min` : '–';
+  box.innerHTML = '';
+  const sum = document.createElement('p');
+  sum.className = 'summary';
+  sum.textContent = `${ev.length} Schritte · Kadenz ${cad} · Spurbreite Ø ${avg('width').toFixed(0)} % Hüftbreite · `
+    + `Becken max. links tiefer ${maxDir('pelvis', 1).toFixed(0)}° / rechts tiefer ${maxDir('pelvis', -1).toFixed(0)}° · `
+    + `Rumpf max. links ${maxDir('trunk', 1).toFixed(0)}° / rechts ${maxDir('trunk', -1).toFixed(0)}° · `
+    + `Knie innen max. L ${maxDir('valgL', 1).toFixed(0)}° / R ${maxDir('valgR', 1).toFixed(0)}°`;
+  box.appendChild(sum);
+  reps.forEach((r, k) => {
+    const span = metrics.slice(r.start, r.end + 1).filter(Boolean);
+    const left = leadLeft(metrics[r.bottom].ankDiff);
+    const pel = span.reduce((a, x) => (Math.abs(x.pelvis) > Math.abs(a) ? x.pelvis : a), 0);
+    const kn = Math.max(...span.map((x) => (left ? x.valgL : x.valgR)));
+    const d = document.createElement('div');
+    d.textContent = `#${k + 1} @ ${frames[r.bottom].t.toFixed(2)} s · Fuß ${left ? 'links' : 'rechts'} vorn · Becken max. ${sidedTilt(pel)} · Knie ${left ? 'L' : 'R'} ${valgTxt(kn)}`;
     d.addEventListener('click', async () => { video.pause(); await seekTo(frames[r.bottom].t); render(); });
     box.appendChild(d);
   });
@@ -769,7 +850,9 @@ function drawChart() {
   const W = chart.width, H = chart.height, dpr = window.devicePixelRatio || 1;
   cctx.clearRect(0, 0, W, H);
   if (!metrics.some(Boolean)) return;
-  const cfg = frontal()
+  const cfg = mode === 'gait'
+    ? { min: -20, max: 20, ticks: [-20, -10, 0, 10, 20], unit: '°', series: [['Becken', 'pelvis'], ['Rumpf', 'trunk'], ['Knie L', 'valgL'], ['Knie R', 'valgR']] }
+    : frontal()
     ? { min: -30, max: 30, ticks: [-30, -15, 0, 15, 30], unit: '', series: [['Becken °', 'pelvis'], ['Hüftversch. %', 'shift'], ['Knie L °', 'valgL'], ['Knie R °', 'valgR']] }
     : { min: 0, max: 180, ticks: [0, 45, 90, 135, 180], unit: '°', series: [['Knie', 'knee'], ['Hüfte', 'hip'], ['Rumpf', 'trunk']] };
   const padL = 34 * dpr, padB = 18 * dpr, padT = 8 * dpr, t0 = frames[0].t, dur = Math.max(0.1, frames[frames.length - 1].t - t0);
@@ -867,7 +950,8 @@ async function exportClip() {
 // ---------- CSV ----------
 $('csv').addEventListener('click', () => {
   const keys = allKeys();
-  const mcols = frontal() ? ['pelvis_deg', 'shoulder_tilt_deg', 'hip_shift_pct_stance', 'knee_L_deg_inward', 'knee_R_deg_inward', 'depth_drop_pct']
+  const mcols = mode === 'gait' ? ['pelvis_deg', 'trunk_lean_deg', 'knee_L_deg_inward', 'knee_R_deg_inward', 'step_width_pct_hip', 'lead_foot']
+    : frontal() ? ['pelvis_deg', 'shoulder_tilt_deg', 'hip_shift_pct_stance', 'knee_L_deg_inward', 'knee_R_deg_inward', 'depth_drop_pct']
     : ['knee_deg', 'hip_deg', 'trunk_deg', 'shank_deg', 'depth_rel_thigh', 'bar_offset_pct_shank'];
   const head = ['frame', 'time_s', 'view', 'mode', ...mcols, 'corrected', ...keys.flatMap((k) => [`${k}_x_px`, `${k}_y_px`])];
   const rows = [head.join(',')];
@@ -875,7 +959,8 @@ $('csv').addEventListener('click', () => {
   frames.forEach((f, i) => {
     const m = metrics[i];
     const r = [i, f.t.toFixed(3), camView(), manualMode ? 'manuell' : 'ki'];
-    if (frontal()) r.push(...(m ? [n1(m.pelvis), n1(m.shTilt), n1(m.shift), n1(m.valgL), n1(m.valgR), n1(m.drop * 100)] : Array(6).fill('')));
+    if (mode === 'gait') r.push(...(m ? [n1(m.pelvis), n1(m.trunk), n1(m.valgL), n1(m.valgR), n1(m.width), Math.abs(m.ankDiff) < 0.03 ? '' : leadLeft(m.ankDiff) ? 'L' : 'R'] : Array(6).fill('')));
+    else if (frontal()) r.push(...(m ? [n1(m.pelvis), n1(m.shTilt), n1(m.shift), n1(m.valgL), n1(m.valgR), n1(m.drop * 100)] : Array(6).fill('')));
     else r.push(...(m ? [n1(m.knee), n1(m.hip), n1(m.trunk), n1(m.shank), n1(m.depth, 3), n1(m.barOffset)] : Array(6).fill('')));
     r.push(Object.values(edits).some((ks) => ks.some((e) => e.i === i)) ? 1 : 0);
     keys.forEach((k) => { const p = px(pos(i, k)); r.push(p ? p.x.toFixed(1) : '', p ? p.y.toFixed(1) : ''); });
@@ -883,14 +968,15 @@ $('csv').addEventListener('click', () => {
   });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([rows.join('\n')], { type: 'text/csv' }));
-  a.download = `${fileName}_${camView()}_analyse.csv`; a.click();
+  a.download = `${fileName}_${mode}_${camView()}_analyse.csv`; a.click();
 });
 
 // ---------- Hilfen ----------
 const BUTTONS = ['analyze', 'manual', 'play', 'seek', 'file', 'prev', 'next', 'edit', 'trimIn', 'trimOut', 'trimReset', 'export', 'camView', 'exercise'];
-function disableAll() { [...BUTTONS, 'csv', 'retrack', 'clearEdit'].forEach((id) => ($(id).disabled = true)); }
+function disableAll() { [...BUTTONS, 'csv', 'retrack', 'clearEdit'].forEach((id) => ($(id).disabled = true)); document.querySelectorAll('#tabs .tab').forEach((b) => (b.disabled = true)); }
 function enable() {
   BUTTONS.forEach((id) => ($(id).disabled = false));
+  document.querySelectorAll('#tabs .tab').forEach((b) => (b.disabled = false));
   $('edit').disabled = !frames.length;
   $('csv').disabled = !frames.length;
   updateEditInfo();

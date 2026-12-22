@@ -36,3 +36,9 @@ td:last-child { text-align:right; font-variant-numeric: tabular-nums; font-weigh
 .tools { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:8px 10px; background:var(--panel); border-top:1px solid var(--line); }
 .btn.active { background:#00e0ff; color:#111; border-color:#00e0ff; font-weight:600; }
 .small-btn { padding:8px 10px; }
+
+.tabs { display:flex; gap:4px; background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:3px; }
+.tab { background:transparent; color:inherit; border:0; border-radius:8px; padding:7px 14px; font:inherit; font-weight:600; cursor:pointer; opacity:.7; }
+.tab.active { background:#ff9f1c; color:#111; opacity:1; }
+.tab:disabled { cursor:default; }
+.summary { margin:0 0 8px; font-weight:600; line-height:1.4; }
