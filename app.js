@@ -321,12 +321,15 @@ async function analyze() {
   landmarker.close();
   const direct = fillGaps(n);
   interpBar(n);
+  const fixed = params.get('nofix') ? { points: 0, frames: 0 } : removeOutliers();
   smooth();
   chooseSide();
   buildBase();
   finish(`Fertig: ${n} Bilder in ${((performance.now() - t0) / 1000).toFixed(1)} s`
     + (direct < n ? ` (${n - direct} Bilder ohne Erkennung, dazwischen ergänzt)` : '')
-    + ` · ${frames.filter((f) => f.lm).length} mit erkannter Person. Mit „Punkte bearbeiten“ kannst du falsche Punkte zurechtziehen.`);
+    + ` · ${frames.filter((f) => f.lm).length} mit erkannter Person`
+    + (fixed.frames ? ` · ${fixed.frames} Bilder mit Ausreißern (einzelne Punkte) automatisch korrigiert` : '')
+    + '. Mit „Punkte bearbeiten“ kannst du falsche Punkte zurechtziehen.');
 }
 
 // Schnell: Video abspielen und jedes neue Bild direkt auswerten (kein langsames Springen von Bild zu Bild).
@@ -413,6 +416,96 @@ async function finish(msg) {
 }
 
 // Glättung: gleitender Mittelwert über 5 Bilder (Position), Sichtbarkeit bleibt
+// Ausreißer-Korrektur: Wenn ein Gelenk z. B. hinter Safety Bars kurz „springt“, wird es erkannt und aus den
+// guten Nachbarbildern per lokaler Regression (Gerade bzw. Parabel über die Zeit) neu geschätzt.
+// Erkennung je Punkt: Abstand zum Median der umliegenden Bilder (Hampel-Filter) und Sprung der Segmentlänge.
+const OUT_JOINTS = [11, 12, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32]; // Schultern, Hüften, Knie, Sprunggelenke, Fersen, Zehen
+const SEGMENTS = [[23, 25], [25, 27], [24, 26], [26, 28], [11, 23], [12, 24], [27, 29], [27, 31], [28, 30], [28, 32]];
+function removeOutliers() {
+  const n = frames.length;
+  if (n < 7) return { points: 0, frames: 0 };
+  const P = (i, j) => (frames[i].lm ? { x: frames[i].lm[j][0] * vw, y: frames[i].lm[j][1] * vh, v: frames[i].lm[j][2] } : null);
+  const med = (a) => { const b = a.slice().sort((x, y) => x - y); return b[Math.floor(b.length / 2)]; };
+  const legs = [];
+  for (let i = 0; i < n; i++) { const h = P(i, 23), k = P(i, 25), a = P(i, 27); if (h && k && a) legs.push(Math.hypot(h.x - k.x, h.y - k.y) + Math.hypot(k.x - a.x, k.y - a.y)); }
+  if (!legs.length) return { points: 0, frames: 0 };
+  const leg = med(legs);
+  const W = Math.max(3, Math.round(rate * 0.2));             // Fenster ±0,2 s
+  const bad = new Set();                                       // "i:j"
+  const devAt = {};
+  for (const j of OUT_JOINTS) {
+    for (let i = 0; i < n; i++) {
+      const p = P(i, j); if (!p) continue;
+      const xs = [], ys = [];
+      for (let k = Math.max(0, i - W); k <= Math.min(n - 1, i + W); k++) { if (k === i) continue; const q = P(k, j); if (q) { xs.push(q.x); ys.push(q.y); } }
+      if (xs.length < 3) continue;
+      const d = Math.hypot(p.x - med(xs), p.y - med(ys));
+      devAt[i + ':' + j] = d;
+      // > 12 % der Beinlänge vom lokalen Median, bei schlechter Sichtbarkeit schon ab 8 %
+      if (d > leg * (p.v < 0.5 ? 0.08 : 0.12)) bad.add(i + ':' + j);
+    }
+  }
+  // Segmentlängen: Sprung > 25 % gegenüber dem Median des Segments → Endpunkt mit der größeren Abweichung
+  for (const [a, b] of SEGMENTS) {
+    const L = [];
+    for (let i = 0; i < n; i++) { const p = P(i, a), q = P(i, b); L[i] = p && q ? Math.hypot(p.x - q.x, p.y - q.y) : null; }
+    const m = med(L.filter((x) => x != null)); if (!m) continue;
+    for (let i = 0; i < n; i++) {
+      if (L[i] == null || Math.abs(L[i] - m) <= 0.25 * m) continue;
+      // Nur werten, wenn sich die Länge sprunghaft ändert (nicht durch langsame Drehung)
+      const nb = [L[i - 2], L[i - 1], L[i + 1], L[i + 2]].filter((x) => x != null);
+      if (nb.length && Math.abs(L[i] - med(nb)) <= 0.2 * m) continue;
+      const da = devAt[i + ':' + a] || 0, db = devAt[i + ':' + b] || 0;
+      bad.add(i + ':' + (da >= db ? a : b));
+    }
+  }
+  if (!bad.size) return { points: 0, frames: 0 };
+  // Füllen: je Punkt zusammenhängende Lücken bis 0,6 s per Regression über bis zu 6 gute Bilder je Seite
+  const maxGap = Math.round(rate * 0.6);
+  const touched = new Set();
+  let points = 0;
+  for (const j of OUT_JOINTS) {
+    const isBad = (i) => bad.has(i + ':' + j) || !frames[i].lm;
+    for (let i = 0; i < n; i++) {
+      if (!bad.has(i + ':' + j)) continue;
+      let e = i; while (e + 1 < n && isBad(e + 1)) e++;
+      if (e - i + 1 <= maxGap) {
+        const good = [];
+        for (let k = i - 1; k >= 0 && good.filter((g) => g < i).length < 6; k--) if (!isBad(k)) good.push(k);
+        for (let k = e + 1; k < n && good.filter((g) => g > e).length < 6; k++) if (!isBad(k)) good.push(k);
+        if (good.length >= 2) {
+          const fitX = fitPoly(good.map((k) => [frames[k].t, frames[k].lm[j][0]])), fitY = fitPoly(good.map((k) => [frames[k].t, frames[k].lm[j][1]]));
+          for (let k = i; k <= e; k++) if (frames[k].lm) {
+            frames[k].lm[j] = [fitX(frames[k].t), fitY(frames[k].t), Math.min(frames[k].lm[j][2], 0.5)];
+            frames[k].fixed = true; touched.add(k); points++;
+          }
+        }
+      }
+      i = e;
+    }
+  }
+  return { points, frames: touched.size };
+}
+// Kleinste Quadrate: Parabel ab 5 Punkten, sonst Gerade
+function fitPoly(pts) {
+  const t0 = pts.reduce((a, p) => a + p[0], 0) / pts.length;
+  const q = pts.map(([t, v]) => [t - t0, v]);
+  const deg = q.length >= 5 ? 2 : 1;
+  const m = deg + 1, A = Array.from({ length: m }, () => new Array(m + 1).fill(0));
+  for (const [t, v] of q) {
+    const pw = [1, t, t * t];
+    for (let r = 0; r < m; r++) { for (let c = 0; c < m; c++) A[r][c] += pw[r] * pw[c]; A[r][m] += pw[r] * v; }
+  }
+  for (let c = 0; c < m; c++) {               // Gauß-Elimination
+    let piv = c; for (let r = c + 1; r < m; r++) if (Math.abs(A[r][c]) > Math.abs(A[piv][c])) piv = r;
+    [A[c], A[piv]] = [A[piv], A[c]];
+    if (Math.abs(A[c][c]) < 1e-12) return (t) => q.reduce((a, p) => a + p[1], 0) / q.length;
+    for (let r = 0; r < m; r++) if (r !== c) { const f = A[r][c] / A[c][c]; for (let k = c; k <= m; k++) A[r][k] -= f * A[c][k]; }
+  }
+  const co = A.map((row, r) => row[m] / row[r]);
+  return (t) => { const x = t - t0; return co[0] + co[1] * x + (deg === 2 ? co[2] * x * x : 0); };
+}
+
 function smooth() {
   const K = 2;
   const raw = frames.map((f) => f.lm);
